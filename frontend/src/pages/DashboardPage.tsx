@@ -1,5 +1,6 @@
+import { Dialog } from '../components/Dialog'
+import { ProjectShell, type Section } from '../components/ProjectShell'
 import { replacement } from '../lib/replacement'
-import { AiPanel } from './AiPanel'
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useAuth } from '../context/useAuth'
 import {
@@ -7,7 +8,6 @@ import {
   authApi,
   setApiToken,
   type Project,
-  type ModelSelection,
   type ApiKeyItem,
   type ApiKeyCreatedResponse,
   type Incident,
@@ -26,7 +26,6 @@ import {
   type FixAttemptOut,
 } from '../lib/api'
 import {
-  Settings2,
   Key,
   Copy,
   Check,
@@ -45,8 +44,6 @@ import {
   File as FileIcon,
   ChevronRight,
   ChevronDown,
-  ShieldAlert,
-  Code2,
   Play,
   CheckCircle2,
   XCircle,
@@ -114,12 +111,12 @@ function FileTreeNode({ node }: { node: TreeNode }) {
 
   if (!node.isDir) {
     return (
-      <div className="flex items-center justify-between py-1 px-2 hover:bg-neutral-900/60 rounded text-xs font-mono text-neutral-300">
+      <div className="flex items-center justify-between py-1 px-2 hover:bg-neutral-900/60 rounded-md text-xs font-mono text-neutral-300">
         <div className="flex items-center gap-2">
-          <FileIcon className="w-3.5 h-3.5 text-neutral-500" />
+          <FileIcon className="w-3.5 h-3.5 text-neutral-400" />
           <span>{node.name}</span>
         </div>
-        <span className="text-neutral-500 text-[11px]">{formatBytes(node.size)}</span>
+        <span className="text-neutral-400 text-xs">{formatBytes(node.size)}</span>
       </div>
     )
   }
@@ -134,59 +131,26 @@ function FileTreeNode({ node }: { node: TreeNode }) {
 
   return (
     <div className="text-xs font-mono">
-      <div
+      <button aria-expanded={isOpen}
         onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center gap-1.5 py-1 px-1.5 hover:bg-neutral-900/60 rounded cursor-pointer select-none text-neutral-200"
+        className="flex items-center gap-1.5 py-1 px-1.5 hover:bg-neutral-900/60 rounded-md cursor-pointer select-none text-neutral-200"
       >
         {isOpen ? (
-          <ChevronDown className="w-3.5 h-3.5 text-neutral-500" />
+          <ChevronDown className="w-3.5 h-3.5 text-neutral-400" />
         ) : (
-          <ChevronRight className="w-3.5 h-3.5 text-neutral-500" />
+          <ChevronRight className="w-3.5 h-3.5 text-neutral-400" />
         )}
-        <Folder className="w-3.5 h-3.5 text-amber-500/80 fill-amber-500/20" />
+        <Folder className="w-3.5 h-3.5 text-neutral-400" />
         <span className="font-medium text-neutral-200">{node.name}</span>
-      </div>
+      </button>
       {isOpen && (
-        <div className="pl-4 border-l border-[#222222] ml-2 mt-0.5 space-y-0.5">
+        <div className="pl-4 border-l border-border ml-2 mt-0.5 space-y-0.5">
           {childKeys.map((key) => (
             <FileTreeNode key={key} node={node.children![key]} />
           ))}
         </div>
       )}
     </div>
-  )
-}
-
-function TabButton({
-  active,
-  onClick,
-  icon,
-  label,
-  badge,
-}: {
-  active: boolean
-  onClick: () => void
-  icon: React.ReactNode
-  label: string
-  badge?: string
-}) {
-  return (
-    <button
-      onClick={onClick}
-      className={`pb-3 text-xs font-medium flex items-center gap-2 border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-        active
-          ? 'border-white text-white'
-          : 'border-transparent text-neutral-400 hover:text-neutral-200'
-      }`}
-    >
-      {icon}
-      {label}
-      {badge && (
-        <span className="px-1.5 py-0.5 rounded-full bg-neutral-900 border border-[#333] text-[10px] text-neutral-300">
-          {badge}
-        </span>
-      )}
-    </button>
   )
 }
 
@@ -222,7 +186,7 @@ export default function DashboardPage() {
   const { logout, accessToken, setAccessToken } = useAuth()
   const [projects, setProjects] = useState<Project[]>([])
   const [selectedProject, setSelectedProject] = useState<Project | null>(null)
-  const [activeTab, setActiveTab] = useState<'incidents' | 'structure' | 'libraries' | 'security' | 'findings' | 'apikeys' | 'ai'>('incidents')
+  const [activeTab, setActiveTab] = useState<Section>('incidents')
 
   // Incidents state
   const [incidents, setIncidents] = useState<Incident[]>([])
@@ -555,16 +519,6 @@ export default function DashboardPage() {
     loadIncidents(projectId, next, projectControllerRef.current?.signal)
   }
 
-  const saveModels = async (id: number, models: ModelSelection, reindex: boolean) => {
-    const signal = projectControllerRef.current?.signal
-    const { data } = await projectApi.updateAi(id, models)
-    if (reindex && !signal?.aborted) {
-      setRagResults([])
-      void loadRagStatus(id, signal)
-    }
-    return data
-  }
-
   const handleInspectIncident = async (incidentId: number, snapshotId?: string) => {
     if (!selectedProject) return
     contextController.current?.abort()
@@ -872,89 +826,41 @@ export default function DashboardPage() {
   }, [snapshot])
 
   return (
-    <div className="min-h-screen bg-black text-white flex flex-col font-sans selection:bg-neutral-800">
-      {/* Top Navbar */}
-      <nav className="border-b border-[#333333] px-6 py-4 flex items-center justify-between bg-black/50 backdrop-blur sticky top-0 z-20">
-        <div className="flex items-center gap-3">
-          <div className="w-2.5 h-2.5 rounded-full bg-white shadow-[0_0_10px_rgba(255,255,255,0.5)]" />
-          <span className="text-sm font-semibold tracking-tight">Triage Engine</span>
-          <span className="text-xs px-2 py-0.5 rounded border border-[#333333] text-neutral-400 bg-neutral-900">
-            Console
-          </span>
-        </div>
-        <div className="flex items-center gap-4">
-          <button
-            id="logout-btn"
-            onClick={logout}
-            className="btn-outline text-xs px-3 py-1.5 hover:bg-neutral-900"
-          >
-            Sign out
-          </button>
-        </div>
-      </nav>
-
-      {/* Main Container */}
-      <main className="flex-1 max-w-5xl w-full mx-auto px-6 py-10 space-y-8">
-        {/* Project Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-[#222222]">
-          <div>
-            <div className="text-xs uppercase tracking-wider text-neutral-500 font-mono mb-1">Active Project</div>
-            <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2">
-              {selectedProject?.name || 'Loading project...'}
-            </h1>
-          </div>
-          <div className="flex items-center gap-3">
-            {projects.length > 1 && (
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-neutral-400">Switch:</span>
-                <select
-                  className="bg-neutral-950 border border-[#333333] text-xs px-2.5 py-1.5 text-white rounded focus:outline-none focus:border-white"
-                  value={selectedProject?.id || ''}
-                  onChange={(e) => {
-                    const p = projects.find((proj) => proj.id === Number(e.target.value))
-                    if (p) setSelectedProject(p)
-                  }}
-                >
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            <button
-              id="create-project-btn"
-              onClick={() => setShowNewProjectModal(true)}
-              className="btn-outline text-xs px-3 py-1.5 flex items-center gap-1.5 hover:bg-neutral-900 cursor-pointer"
-            >
-              <FolderPlus className="w-3.5 h-3.5 text-neutral-400" />
-              New Project
-            </button>
-          </div>
-        </div>
+    <>
+      <ProjectShell
+        projects={projects} project={selectedProject} selectProject={setSelectedProject}
+        createProject={() => setShowNewProjectModal(true)} logout={logout}
+        active={activeTab} navigate={setActiveTab}
+        badges={{
+          incidents: incidents.length > 0 ? `${incidents.length}${hasMoreIncidents ? '+' : ''}` : undefined,
+          structure: snapshot ? String(snapshot.file_count) : undefined,
+          libraries: dependencies.length > 0 ? String(dependencies.length) : undefined,
+          security: !vulnAudit ? undefined : vulnAudit.status === 'completed' ? String(vulnAudit.vuln_count) : vulnAudit.status,
+          findings: latestScan ? String(latestScan.finding_count) : undefined,
+        }}
+      >
 
         {errorMsg && (
-          <div className="p-3 bg-red-950/40 border border-red-800 text-red-300 text-xs rounded flex items-center justify-between">
+          <div className="p-3 bg-red-950/40 border border-red-800 text-red-300 text-xs rounded-md flex items-center justify-between">
             <span>{errorMsg}</span>
-            <button onClick={() => setErrorMsg(null)} className="text-neutral-400 hover:text-white ml-2">×</button>
+            <button aria-label="Dismiss error" onClick={() => setErrorMsg(null)} className="text-neutral-400 hover:text-white ml-2">×</button>
           </div>
         )}
 
         {/* Unified Full Scan Orchestration Banner */}
         {selectedProject && (
-          <div className="border border-[#262626] bg-neutral-950/60 rounded-lg p-4 space-y-3">
+          <div className="border border-border bg-surface rounded-lg p-4 space-y-3 scan-summary">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-4">
                 <div>
                   <div className="text-xs font-semibold text-white flex items-center gap-2">
-                    <Shield className="w-4 h-4 text-emerald-400" />
-                    Diagnostic Health Overview
+                    <Shield className="w-4 h-4 text-neutral-400" />
+                    Project health
                   </div>
-                  <div className="text-[11px] text-neutral-400 mt-0.5">
+                  <div className="text-sm text-neutral-400">
                     {latestOrchestration
                       ? `Last full scan (${latestOrchestration.status}): ${new Date(latestOrchestration.started_at).toLocaleString()} · ${latestOrchestration.total_findings} total findings`
-                      : 'Run a full orchestrated scan across dependencies (OSV.dev) and source code (AST).'}
+                      : snapshot ? 'Scan source files and dependencies.' : 'Push a snapshot to enable full scans.'}
                   </div>
                 </div>
               </div>
@@ -978,7 +884,7 @@ export default function DashboardPage() {
                   onClick={handleRunFullScan}
                   disabled={runningOrchestration || !snapshot}
                   title={!snapshot ? 'Push a snapshot with npx triage push first' : undefined}
-                  className="bg-white text-black hover:bg-neutral-200 disabled:opacity-50 disabled:cursor-not-allowed text-xs font-semibold px-3.5 py-1.5 rounded flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="btn-primary"
                 >
                   {runningOrchestration ? (
                     <>
@@ -1005,7 +911,7 @@ export default function DashboardPage() {
             )}
 
             {(runningOrchestration || Object.keys(orchStages).length > 0) && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-[#222222]">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-border">
                 {[
                   { key: 'init', label: 'Initialize' },
                   { key: 'osv_audit', label: 'OSV Audit' },
@@ -1016,7 +922,7 @@ export default function DashboardPage() {
                   return (
                     <div
                       key={key}
-                      className="flex items-center gap-2 text-xs px-2.5 py-1.5 rounded bg-black/50 border border-[#222222]"
+                      className="flex items-center gap-2 text-xs px-2.5 py-1.5 rounded-md bg-black/50 border border-border"
                     >
                       {st === 'completed' ? (
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -1025,7 +931,7 @@ export default function DashboardPage() {
                       ) : st === 'failed' ? (
                         <XCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                       ) : st === 'running' ? (
-                        <RefreshCw className="w-3.5 h-3.5 text-sky-400 animate-spin shrink-0" />
+                        <RefreshCw className="w-3.5 h-3.5 text-neutral-400 animate-spin shrink-0" />
                       ) : (
                         <div className="w-3.5 h-3.5 rounded-full border border-neutral-600 shrink-0" />
                       )}
@@ -1040,72 +946,53 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* Tab Switcher (scrolls horizontally on narrow screens) */}
-        <div className="flex items-center gap-4 border-b border-[#222222] overflow-x-auto">
-          <TabButton active={activeTab === 'incidents'} onClick={() => setActiveTab('incidents')} icon={<Activity className="w-4 h-4" />} label="Runtime Incidents" badge={incidents.length > 0 ? `${incidents.length}${hasMoreIncidents ? '+' : ''}` : undefined} />
-          <TabButton active={activeTab === 'structure'} onClick={() => setActiveTab('structure')} icon={<Layers className="w-4 h-4" />} label="Structure" badge={snapshot ? `${snapshot.file_count} files` : undefined} />
-          <TabButton active={activeTab === 'libraries'} onClick={() => setActiveTab('libraries')} icon={<Package className="w-4 h-4" />} label="Libraries" badge={dependencies.length > 0 ? String(dependencies.length) : undefined} />
-          <TabButton active={activeTab === 'security'} onClick={() => setActiveTab('security')} icon={<ShieldAlert className="w-4 h-4" />} label="Security" badge={!vulnAudit ? undefined : vulnAudit.status === 'completed' ? String(vulnAudit.vuln_count) : vulnAudit.status} />
-          <TabButton active={activeTab === 'findings'} onClick={() => setActiveTab('findings')} icon={<Code2 className="w-4 h-4" />} label="Code Analysis" badge={latestScan ? String(latestScan.finding_count) : undefined} />
-          <TabButton active={activeTab === 'ai'} onClick={() => setActiveTab('ai')} icon={<Settings2 className="w-4 h-4" />} label="AI settings" />
-          <TabButton active={activeTab === 'apikeys'} onClick={() => setActiveTab('apikeys')} icon={<Key className="w-4 h-4" />} label="API Keys & Telemetry" />
-        </div>
-
-        {activeTab === 'ai' && selectedProject && (
-          <AiPanel key={selectedProject.id} project={selectedProject} saveModels={saveModels} />
-        )}
-
         {/* Incidents Tab */}
         {activeTab === 'incidents' && (
           <section className="space-y-6">
-            <div className="flex items-center justify-between">
+            <div className="section-tools flex items-center justify-between">
               <div>
-                <h2 className="text-base font-semibold tracking-tight text-white flex items-center gap-2">
-                  <Bug className="w-4 h-4 text-rose-400" />
-                  Live Runtime Incidents
-                </h2>
-                <p className="text-xs text-neutral-400 mt-0.5">
-                  Deduplicated runtime errors captured in real-time from your SDK telemetry.
+                <p className="text-sm text-neutral-400">
+                  Errors reported by your SDK, grouped by incident.
                 </p>
               </div>
               <div className="flex items-center gap-2">
                 {incidentsError ? (
                   <>
                     <span className="w-2 h-2 rounded-full bg-red-500" />
-                    <span className="text-[11px] text-red-400 font-mono" title={incidentsError}>
+                    <span className="text-xs text-red-400 font-mono" title={incidentsError}>
                       Updates paused, retrying...
                     </span>
                   </>
                 ) : (
                   <>
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                    <span className="text-[11px] text-neutral-400 font-mono">Live (polling 4s)</span>
+                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                    <span className="text-xs text-neutral-400 font-mono">Refreshes every 4s</span>
                   </>
                 )}
               </div>
             </div>
 
-            <div className="border border-[#262626] bg-[#0c0c0c] rounded-lg overflow-hidden shadow-sm">
+            <div className="border border-border bg-surface rounded-lg overflow-hidden">
               {loadingIncidents ? (
-                <div className="p-8 text-center text-xs text-neutral-500 flex items-center justify-center gap-2">
+                <div className="p-8 text-center text-xs text-neutral-400 flex items-center justify-center gap-2">
                   <RefreshCw className="w-4 h-4 animate-spin text-neutral-400" />
                   Fetching incidents...
                 </div>
               ) : incidents.length === 0 ? (
                 <div className="p-10 text-center space-y-4">
-                  <div className="w-10 h-10 rounded-full bg-neutral-900 border border-[#222] mx-auto flex items-center justify-center">
-                    <Activity className="w-5 h-5 text-neutral-500 animate-pulse" />
+                  <div className="w-10 h-10 rounded-full bg-neutral-900 border border-border mx-auto flex items-center justify-center">
+                    <Activity className="w-5 h-5 text-neutral-400" />
                   </div>
                   <div className="space-y-1">
                     <p className="text-sm font-medium text-neutral-300">Waiting for first event...</p>
-                    <p className="text-xs text-neutral-500 max-w-md mx-auto leading-relaxed">
+                    <p className="text-xs text-neutral-400 max-w-md mx-auto leading-relaxed">
                       Initialize the SDK in your codebase. Once an uncaught exception or crash occurs, it will automatically appear here.
                     </p>
                   </div>
-                  <div className="max-w-md mx-auto text-left bg-black border border-[#222] rounded p-3 font-mono text-xs text-neutral-300 space-y-2">
-                    <div className="text-neutral-500 text-[11px] font-sans"># 1. Install SDK</div>
+                  <div className="max-w-md mx-auto text-left bg-black border border-border rounded-md p-3 font-mono text-xs text-neutral-300 space-y-2">
+                    <div className="text-neutral-400 text-xs font-sans"># 1. Install SDK</div>
                     <div className="text-neutral-200">npm install @triage/sdk</div>
-                    <div className="text-neutral-500 text-[11px] font-sans pt-1"># 2. Add to server entry</div>
+                    <div className="text-neutral-400 text-xs font-sans pt-1"># 2. Add to server entry</div>
                     <div className="text-neutral-400">
                       import &#123; init &#125; from '@triage/sdk'<br/>
                       init(&#123; apiKey: process.env.TRIAGE_API_KEY &#125;)
@@ -1114,9 +1001,9 @@ export default function DashboardPage() {
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs border-collapse">
+                  <table aria-label="Runtime incidents" className="incident-table w-full text-left text-xs border-collapse">
                     <thead>
-                      <tr className="border-b border-[#222222] bg-[#111111]/80 text-neutral-400">
+                      <tr className="border-b border-border bg-[#111111]/80 text-neutral-400">
                         <th className="py-3 px-4 font-medium">Error Name</th>
                         <th className="py-3 px-4 font-medium">Message</th>
                         <th className="py-3 px-4 font-medium">Location</th>
@@ -1132,27 +1019,30 @@ export default function DashboardPage() {
                           className="hover:bg-neutral-900/60 transition-colors cursor-pointer"
                           title="Click to inspect AST context & correlated findings"
                         >
-                          <td className="py-3.5 px-4 font-mono font-semibold text-rose-400">
-                            {item.name}
+                          <td className="py-3 px-4 font-mono font-semibold text-rose-400">
+                            <button className="text-left hover:underline" onClick={event => {
+                              event.stopPropagation()
+                              handleInspectIncident(item.id)
+                            }}>{item.name}</button>
                           </td>
-                          <td className="py-3.5 px-4 text-neutral-300 max-w-xs truncate" title={item.message}>
+                          <td className="py-3 px-4 text-neutral-300 max-w-xs truncate" title={item.message}>
                             {item.message}
                           </td>
-                          <td className="py-3.5 px-4 font-mono text-neutral-400">
+                          <td className="py-3 px-4 font-mono text-neutral-400">
                             {item.file ? (
-                              <span>
-                                {item.file}{item.line ? `:${item.line}` : ''}
+                              <span className="source-location" title={item.file}>
+                                <bdi>{item.file}{item.line ? `:${item.line}` : ''}</bdi>
                               </span>
                             ) : (
-                              <span className="text-neutral-600">—</span>
+                              <span className="text-neutral-400">—</span>
                             )}
                           </td>
-                          <td className="py-3.5 px-4 text-center">
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] bg-neutral-900 border border-[#333] text-neutral-200 font-mono font-bold">
+                          <td className="py-3 px-4 text-center">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-neutral-900 border border-[#333] text-neutral-200 font-mono font-bold">
                               {item.count}×
                             </span>
                           </td>
-                          <td className="py-3.5 px-4 text-neutral-400 text-right whitespace-nowrap font-mono text-[11px]">
+                          <td className="py-3 px-4 text-neutral-400 text-right whitespace-nowrap font-mono text-xs">
                             {new Date(item.last_seen).toLocaleTimeString(undefined, {
                               hour: '2-digit',
                               minute: '2-digit',
@@ -1166,10 +1056,10 @@ export default function DashboardPage() {
                 </div>
               )}
               {!loadingIncidents && incidents.length > 0 && (hasMoreIncidents || incidentLimit > INCIDENT_PAGE_SIZE) && (
-                <div className="border-t border-[#222222] p-3 flex items-center justify-center gap-3 text-[11px] text-neutral-500">
+                <div className="border-t border-border p-3 flex items-center justify-center gap-3 text-xs text-neutral-400">
                   <span>Showing {incidents.length} incidents</span>
                   {hasMoreIncidents && incidentLimit < INCIDENT_MAX_LIMIT && (
-                    <button onClick={handleLoadMoreIncidents} className="btn-outline text-[11px] px-3 py-1 cursor-pointer">
+                    <button onClick={handleLoadMoreIncidents} className="btn-outline text-xs px-3 py-1 cursor-pointer">
                       Load more
                     </button>
                   )}
@@ -1183,14 +1073,10 @@ export default function DashboardPage() {
         {/* Structure Tab (File Tree) */}
         {activeTab === 'structure' && (
           <section className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="section-tools flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-semibold tracking-tight text-white flex items-center gap-2">
-                  <Layers className="w-4 h-4 text-cyan-400" />
-                  Project Structure
-                </h2>
-                <p className="text-xs text-neutral-400 mt-0.5">
-                  Codebase file tree archived during snapshot push.
+                <p className="text-sm text-neutral-400">
+                  Files in the latest snapshot.
                 </p>
               </div>
               {snapshot && (
@@ -1203,11 +1089,11 @@ export default function DashboardPage() {
                     disabled={indexingDocs}
                     className="btn-outline text-xs px-3 py-1.5 flex items-center gap-1.5 hover:bg-neutral-900 cursor-pointer disabled:opacity-50"
                   >
-                    <BookOpen className={`w-3.5 h-3.5 text-violet-400 ${indexingDocs ? 'animate-pulse' : ''}`} />
+                    <BookOpen className="w-3.5 h-3.5 text-neutral-400" />
                     {indexingDocs ? 'Indexing…' : 'Index Docs (RAG)'}
                   </button>
                   {ragStatus && (
-                    <span className="px-2.5 py-1 rounded-full bg-violet-950/40 border border-violet-800/60 text-violet-300 text-[11px] font-mono">
+                    <span className="px-2.5 py-1 rounded-full bg-neutral-950/40 border border-neutral-800/60 text-neutral-300 text-xs font-mono">
                       {ragStatus.indexed_chunks} chunks indexed
                     </span>
                   )}
@@ -1223,16 +1109,17 @@ export default function DashboardPage() {
 
             {/* Semantic Doc Search (RAG) */}
             {snapshot && ragStatus && ragStatus.indexed_chunks > 0 && (
-              <div className="border border-[#262626] bg-[#0c0c0c] rounded-lg p-4 space-y-3">
+              <div className="border border-border bg-surface rounded-lg p-4 space-y-3">
                 <form onSubmit={handleSearchDocs} className="flex items-center gap-2">
                   <div className="relative flex-1">
-                    <Search className="w-3.5 h-3.5 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
+                      aria-label="Search project documentation"
                       value={ragQuery}
                       onChange={(e) => setRagQuery(e.target.value)}
                       placeholder="Semantic search across project docs & conventions (e.g. 'how to handle database sessions')..."
-                      className="w-full bg-black border border-[#333] rounded pl-9 pr-3 py-1.5 text-xs text-white placeholder:text-neutral-600 focus:outline-none focus:border-violet-500"
+                      className="w-full bg-black border border-[#333] rounded-md pl-9 pr-3 py-1.5 text-xs text-white placeholder:text-neutral-400 focus:border-neutral-500"
                     />
                   </div>
                   <button
@@ -1247,9 +1134,9 @@ export default function DashboardPage() {
                 {ragResults.length > 0 && (
                   <div className="space-y-2 pt-1">
                     {ragResults.map((hit) => (
-                      <div key={hit.id} className="p-3 rounded bg-black/70 border border-[#222] space-y-1 text-xs">
-                        <div className="flex items-center justify-between font-mono text-[11px]">
-                          <span className="text-violet-300 font-semibold">{hit.source_file} (chunk #{hit.chunk_index})</span>
+                      <div key={hit.id} className="p-3 rounded-md bg-black/70 border border-border space-y-1 text-xs">
+                        <div className="flex items-center justify-between font-mono text-xs">
+                          <span className="text-neutral-300 font-semibold">{hit.source_file} (chunk #{hit.chunk_index})</span>
                           <span className="text-neutral-400">score: {(hit.score * 100).toFixed(1)}%</span>
                         </div>
                         <p className="text-neutral-300 whitespace-pre-wrap leading-relaxed">{hit.content}</p>
@@ -1260,25 +1147,25 @@ export default function DashboardPage() {
               </div>
             )}
 
-            <div className="border border-[#262626] bg-[#0c0c0c] rounded-lg p-5">
+            <div className="border border-border bg-surface rounded-lg p-5">
               {loadingSnapshot ? (
-                <div className="p-8 text-center text-xs text-neutral-500 flex items-center justify-center gap-2">
+                <div className="p-8 text-center text-xs text-neutral-400 flex items-center justify-center gap-2">
                   <RefreshCw className="w-4 h-4 animate-spin text-neutral-400" />
                   Loading file tree...
                 </div>
               ) : !snapshot || !fileTree || Object.keys(fileTree.children || {}).length === 0 ? (
                 <div className="p-10 text-center space-y-4">
-                  <div className="w-10 h-10 rounded-full bg-neutral-900 border border-[#222] mx-auto flex items-center justify-center">
-                    <Layers className="w-5 h-5 text-neutral-500" />
+                  <div className="w-10 h-10 rounded-full bg-neutral-900 border border-border mx-auto flex items-center justify-center">
+                    <Layers className="w-5 h-5 text-neutral-400" />
                   </div>
                   <div className="space-y-1">
                     <p className="text-sm font-medium text-neutral-300">No snapshot uploaded yet</p>
-                    <p className="text-xs text-neutral-500 max-w-md mx-auto leading-relaxed">
+                    <p className="text-xs text-neutral-400 max-w-md mx-auto leading-relaxed">
                       Run the Triage CLI from your project root to capture and upload a snapshot of your repository.
                     </p>
                   </div>
-                  <div className="max-w-md mx-auto text-left bg-black border border-[#222] rounded p-3 font-mono text-xs text-neutral-300">
-                    <div className="text-neutral-500 text-[11px] font-sans pb-1"># In your project folder:</div>
+                  <div className="max-w-md mx-auto text-left bg-black border border-border rounded-md p-3 font-mono text-xs text-neutral-300">
+                    <div className="text-neutral-400 text-xs font-sans pb-1"># In your project folder:</div>
                     <div>npx triage push</div>
                   </div>
                 </div>
@@ -1304,14 +1191,10 @@ export default function DashboardPage() {
         {/* Libraries Tab (Dependencies) */}
         {activeTab === 'libraries' && (
           <section className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="section-tools flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-semibold tracking-tight text-white flex items-center gap-2">
-                  <Package className="w-4 h-4 text-emerald-400" />
-                  Libraries & Packages
-                </h2>
-                <p className="text-xs text-neutral-400 mt-0.5">
-                  Parsed server-side from lockfiles and manifests for OSV vulnerability auditing.
+                <p className="text-sm text-neutral-400">
+                  Dependencies from manifests and lockfiles in the latest snapshot.
                 </p>
               </div>
               {dependencies.length > 0 && (
@@ -1321,20 +1204,20 @@ export default function DashboardPage() {
               )}
             </div>
 
-            <div className="border border-[#262626] bg-[#0c0c0c] rounded-lg overflow-hidden shadow-sm">
+            <div className="border border-border bg-surface rounded-lg overflow-hidden">
               {loadingDependencies ? (
-                <div className="p-8 text-center text-xs text-neutral-500 flex items-center justify-center gap-2">
+                <div className="p-8 text-center text-xs text-neutral-400 flex items-center justify-center gap-2">
                   <RefreshCw className="w-4 h-4 animate-spin text-neutral-400" />
                   Loading dependencies...
                 </div>
               ) : dependencies.length === 0 ? (
                 <div className="p-10 text-center space-y-4">
-                  <div className="w-10 h-10 rounded-full bg-neutral-900 border border-[#222] mx-auto flex items-center justify-center">
-                    <Package className="w-5 h-5 text-neutral-500" />
+                  <div className="w-10 h-10 rounded-full bg-neutral-900 border border-border mx-auto flex items-center justify-center">
+                    <Package className="w-5 h-5 text-neutral-400" />
                   </div>
                   <div className="space-y-1">
                     <p className="text-sm font-medium text-neutral-300">No libraries discovered</p>
-                    <p className="text-xs text-neutral-500 max-w-md mx-auto leading-relaxed">
+                    <p className="text-xs text-neutral-400 max-w-md mx-auto leading-relaxed">
                       Upload a snapshot containing a <span className="font-mono text-neutral-300">package-lock.json</span>, <span className="font-mono text-neutral-300">package.json</span>, or <span className="font-mono text-neutral-300">requirements.txt</span>.
                     </p>
                   </div>
@@ -1343,7 +1226,7 @@ export default function DashboardPage() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
-                      <tr className="border-b border-[#222222] bg-[#111111]/80 text-neutral-400">
+                      <tr className="border-b border-border bg-[#111111]/80 text-neutral-400">
                         <th className="py-3 px-4 font-medium">Package Name</th>
                         <th className="py-3 px-4 font-medium">Version</th>
                         <th className="py-3 px-4 font-medium">Type</th>
@@ -1359,22 +1242,22 @@ export default function DashboardPage() {
                           </td>
                           <td className="py-3 px-4 font-mono">
                             {dep.version ? (
-                              <span className="text-emerald-400 bg-emerald-950/40 px-1.5 py-0.5 rounded border border-emerald-900/50">
+                              <span className="text-emerald-400 bg-emerald-950/40 px-1.5 py-0.5 rounded-md border border-emerald-900/50">
                                 {dep.version}
                               </span>
                             ) : (
-                              <span className="text-amber-400 bg-amber-950/40 px-1.5 py-0.5 rounded border border-amber-900/50" title="Approximate or unpinned version">
+                              <span className="text-amber-400 bg-amber-950/40 px-1.5 py-0.5 rounded-md border border-amber-900/50" title="Approximate or unpinned version">
                                 approx / unknown
                               </span>
                             )}
                           </td>
                           <td className="py-3 px-4">
                             {dep.is_dev ? (
-                              <span className="text-neutral-400 bg-neutral-900 px-1.5 py-0.5 rounded border border-[#333] text-[10px]">
+                              <span className="text-neutral-400 bg-neutral-900 px-1.5 py-0.5 rounded-md border border-[#333] text-xs">
                                 dev
                               </span>
                             ) : (
-                              <span className="text-blue-400 bg-blue-950/40 px-1.5 py-0.5 rounded border border-blue-900/50 text-[10px]">
+                              <span className="text-neutral-400 bg-neutral-950/40 px-1.5 py-0.5 rounded-md border border-neutral-900/50 text-xs">
                                 prod
                               </span>
                             )}
@@ -1382,7 +1265,7 @@ export default function DashboardPage() {
                           <td className="py-3 px-4 font-mono text-neutral-400">
                             {dep.ecosystem}
                           </td>
-                          <td className="py-3 px-4 font-mono text-neutral-500 text-right">
+                          <td className="py-3 px-4 font-mono text-neutral-400 text-right">
                             {dep.source_file}
                           </td>
                         </tr>
@@ -1398,13 +1281,9 @@ export default function DashboardPage() {
         {/* Security / Vuln Audit Tab */}
         {activeTab === 'security' && (
           <section className="space-y-6">
-            <div className="flex items-center justify-between">
+            <div className="section-tools flex items-center justify-between">
               <div>
-                <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-                  <ShieldAlert className="w-4 h-4 text-orange-400" />
-                  Dependency Vulnerability Audit
-                </h2>
-                <p className="text-xs text-neutral-500 mt-0.5">
+                <p className="text-sm text-neutral-400">
                   Checks all dependencies in the latest snapshot against OSV.dev (CVEs &amp; GHSA advisories).
                 </p>
               </div>
@@ -1425,11 +1304,11 @@ export default function DashboardPage() {
             )}
 
             {loadingVulnAudit && (
-              <div className="text-xs text-neutral-500 py-8 text-center">Loading…</div>
+              <div className="text-xs text-neutral-400 py-8 text-center">Loading…</div>
             )}
 
             {!loadingVulnAudit && !vulnAudit && !vulnAuditError && (
-              <div className="text-xs text-neutral-500 py-8 text-center border border-dashed border-[#333] rounded-lg">
+              <div className="text-xs text-neutral-400 py-8 text-center border border-dashed border-[#333] rounded-lg">
                 No audit yet — click <span className="text-white font-medium">Run Audit</span> to scan dependencies.
               </div>
             )}
@@ -1451,7 +1330,7 @@ export default function DashboardPage() {
                 )}
 
                 {vulnAudit.vulns.length > 0 ? (
-                  <div className="border border-[#2a2a2a] rounded-lg overflow-hidden">
+                  <div className="border border-border rounded-lg overflow-x-auto">
                     <table className="w-full text-xs">
                       <thead>
                         <tr className="border-b border-[#2a2a2a] bg-neutral-950/60">
@@ -1478,15 +1357,15 @@ export default function DashboardPage() {
                               <td className="px-4 py-2.5 font-mono">
                                 {v.fixed_version
                                   ? <span className="text-green-400">{v.fixed_version}</span>
-                                  : <span className="text-neutral-600">—</span>}
+                                  : <span className="text-neutral-400">—</span>}
                               </td>
                               <td className="px-4 py-2.5">
-                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase ${
+                                <span className={`px-2 py-0.5 rounded-full text-xs font-semibold uppercase ${
                                   v.severity === 'CRITICAL' ? 'bg-red-950/60 text-red-300 border border-red-800'
                                   : v.severity === 'HIGH' ? 'bg-orange-950/60 text-orange-300 border border-orange-800'
                                   : v.severity === 'MEDIUM' ? 'bg-yellow-950/60 text-yellow-300 border border-yellow-800'
                                   : v.severity === 'UNKNOWN' ? 'bg-neutral-900 text-neutral-300 border border-neutral-700'
-                                  : 'bg-blue-950/60 text-blue-300 border border-blue-800'
+                                  : 'bg-neutral-950/60 text-neutral-300 border border-neutral-800'
                                 }`}>
                                   {v.severity}
                                 </span>
@@ -1522,14 +1401,10 @@ export default function DashboardPage() {
         {/* Static Analysis Findings Tab */}
         {activeTab === 'findings' && (
           <section className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="section-tools flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <h2 className="text-base font-semibold tracking-tight text-white flex items-center gap-2">
-                  <Code2 className="w-4 h-4 text-sky-400" />
-                  Static Code Analysis
-                </h2>
-                <p className="text-xs text-neutral-400 mt-0.5">
-                  AST and syntax inspection of project source files for syntax errors, undeclared variables, and code flaws.
+                <p className="text-sm text-neutral-400">
+                  Review syntax errors, undeclared variables and other static findings.
                 </p>
               </div>
               <button
@@ -1550,11 +1425,11 @@ export default function DashboardPage() {
             )}
 
             {loadingScan && (
-              <div className="text-xs text-neutral-500 py-8 text-center">Loading scan findings…</div>
+              <div className="text-xs text-neutral-400 py-8 text-center">Loading scan findings…</div>
             )}
 
             {!loadingScan && !latestScan && !scanError && (
-              <div className="text-xs text-neutral-500 py-8 text-center border border-dashed border-[#333] rounded-lg">
+              <div className="text-xs text-neutral-400 py-8 text-center border border-dashed border-[#333] rounded-lg">
                 No static analysis scans yet. Click <span className="text-white font-medium">Run Scan</span> to inspect the code.
               </div>
             )}
@@ -1580,10 +1455,10 @@ export default function DashboardPage() {
                 <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div className="flex items-center gap-2">
                     <span className="text-neutral-400">Severity:</span>
-                    <select
+                    <select aria-label="Severity"
                       value={findingSeverityFilter}
                       onChange={(e) => setFindingSeverityFilter(e.target.value)}
-                      className="bg-neutral-950 border border-[#333] rounded px-2 py-1 text-white text-xs focus:outline-none focus:border-neutral-500"
+                      className="bg-neutral-950 border border-[#333] rounded-md px-2 py-1 text-white text-xs focus:border-neutral-500"
                     >
                       <option value="all">All Severities</option>
                       <option value="error">Error</option>
@@ -1592,10 +1467,10 @@ export default function DashboardPage() {
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="text-neutral-400">Type:</span>
-                    <select
+                    <select aria-label="Finding type"
                       value={findingTypeFilter}
                       onChange={(e) => setFindingTypeFilter(e.target.value)}
-                      className="bg-neutral-950 border border-[#333] rounded px-2 py-1 text-white text-xs focus:outline-none focus:border-neutral-500"
+                      className="bg-neutral-950 border border-[#333] rounded-md px-2 py-1 text-white text-xs focus:border-neutral-500"
                     >
                       <option value="all">All Types</option>
                       <option value="syntax">Syntax</option>
@@ -1621,7 +1496,7 @@ export default function DashboardPage() {
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                             <div className="flex items-center gap-2 font-mono">
                               <span
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase ${
+                                className={`px-2 py-0.5 rounded-full text-xs font-semibold uppercase ${
                                   f.severity === 'error'
                                     ? 'bg-rose-950/60 text-rose-300 border border-rose-800'
                                     : 'bg-amber-950/60 text-amber-300 border border-amber-800'
@@ -1630,9 +1505,9 @@ export default function DashboardPage() {
                                 {f.severity}
                               </span>
                               <span className="text-neutral-300 font-semibold">{f.file}</span>
-                              <span className="text-neutral-500">:{f.line}:{f.column}</span>
+                              <span className="text-neutral-400">:{f.line}:{f.column}</span>
                             </div>
-                            <span className="text-[11px] font-mono text-neutral-400 bg-neutral-900 border border-[#333] px-2 py-0.5 rounded">
+                            <span className="text-xs font-mono text-neutral-400 bg-neutral-900 border border-[#333] px-2 py-0.5 rounded">
                               {f.rule}
                             </span>
                           </div>
@@ -1640,7 +1515,7 @@ export default function DashboardPage() {
                           <p className="text-xs text-neutral-200">{f.message}</p>
 
                           {f.snippet && (
-                            <pre className="p-2.5 rounded bg-black/80 border border-[#222] text-[11px] font-mono text-neutral-300 overflow-x-auto leading-relaxed whitespace-pre-wrap">
+                            <pre className="p-2.5 rounded-md bg-black/80 border border-border text-xs font-mono text-neutral-300 overflow-x-auto leading-relaxed whitespace-pre-wrap">
                               {f.snippet}
                             </pre>
                           )}
@@ -1649,7 +1524,7 @@ export default function DashboardPage() {
                             <button
                               onClick={() => handleTriggerFindingRepair(f.id)}
                               disabled={runningFindingRepairId === f.id || !snapshot}
-                              className="bg-emerald-500 text-black hover:bg-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed text-[11px] font-semibold px-2.5 py-1 rounded flex items-center gap-1.5 cursor-pointer"
+                              className="bg-emerald-500 text-black hover:bg-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed text-xs font-semibold px-2.5 py-1 rounded-md flex items-center gap-1.5 cursor-pointer"
                             >
                               <RefreshCw className={`w-3 h-3 ${runningFindingRepairId === f.id ? 'animate-spin' : ''}`} />
                               {runningFindingRepairId === f.id ? 'Generating & Checking…' : 'Generate AI Fix'}
@@ -1667,15 +1542,15 @@ export default function DashboardPage() {
                             const { startLine, endLine, cleanCode } = replacement(rep.diff || '') ?? {}
 
                             return (
-                              <div className="mt-2 border border-[#262626] bg-black/70 rounded-lg p-3 space-y-2.5 text-xs">
+                              <div className="mt-2 border border-border bg-black/70 rounded-lg p-3 space-y-2.5 text-xs">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <div className="flex items-center gap-2">
                                     <RepairStatus status={rep.status} />
-                                    <span className="text-neutral-400 font-mono text-[11px]">
+                                    <span className="text-neutral-400 font-mono text-xs">
                                       Attempts: {rep.attempts}/3
                                     </span>
                                     {startLine && (
-                                      <span className="px-2 py-0.5 rounded bg-sky-950/50 border border-sky-800/70 text-sky-300 font-mono text-[10px]">
+                                      <span className="px-2 py-0.5 rounded-md bg-neutral-950/50 border border-neutral-800/70 text-neutral-300 font-mono text-xs">
                                         Replace lines {startLine}{endLine && endLine !== startLine ? `–${endLine}` : ''} in {rep.patched_file}
                                       </span>
                                     )}
@@ -1687,7 +1562,7 @@ export default function DashboardPage() {
                                         setCopiedFindingCleanId(f.id)
                                         setTimeout(() => setCopiedFindingCleanId(null), 2000)
                                       }}
-                                      className="bg-emerald-500/20 text-emerald-300 border border-emerald-700/60 hover:bg-emerald-500/30 text-[11px] px-2.5 py-1 rounded flex items-center gap-1.5 cursor-pointer"
+                                      className="bg-emerald-500/20 text-emerald-300 border border-emerald-700/60 hover:bg-emerald-500/30 text-xs px-2.5 py-1 rounded-md flex items-center gap-1.5 cursor-pointer"
                                     >
                                       {copiedFindingCleanId === f.id ? (
                                         <>
@@ -1713,13 +1588,13 @@ export default function DashboardPage() {
                                 )}
 
                                 {rep.diff && (
-                                  <pre className="p-2.5 rounded bg-[#070707] border border-[#222] font-mono text-[11px] text-emerald-200 overflow-x-auto leading-relaxed select-all">
+                                  <pre className="p-2.5 rounded-md bg-[#070707] border border-border font-mono text-xs text-emerald-200 overflow-x-auto leading-relaxed select-all">
                                     {rep.diff}
                                   </pre>
                                 )}
 
                                 {rep.verification_logs && (
-                                  <div className="text-[11px] font-mono text-neutral-400 bg-neutral-950 border border-[#222] rounded p-2">
+                                  <div className="text-xs font-mono text-neutral-400 bg-neutral-950 border border-border rounded-md p-2">
                                     {rep.verification_logs}
                                   </div>
                                 )}
@@ -1742,15 +1617,12 @@ export default function DashboardPage() {
         )}
 
         {/* API Keys Tab */}
-        {activeTab === 'apikeys' && (          <section className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        {activeTab === 'apikeys' && (
+          <section className="space-y-6">
+            <div className="section-tools flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <h2 className="text-base font-semibold tracking-tight text-white flex items-center gap-2">
-                  <Key className="w-4 h-4 text-neutral-400" />
-                  API Keys
-                </h2>
-                <p className="text-xs text-neutral-400 mt-0.5">
-                  SDKs use telemetry keys. Keep upload keys private in your CLI or CI environment. Five active keys per project.
+                <p className="text-sm text-neutral-400">
+                  Use a telemetry key to report SDK errors and a private upload key to push snapshots from your CLI or CI. Each project supports five active keys.
                 </p>
               </div>
               <select aria-label="Key purpose" className="bg-black border border-neutral-700 text-xs p-2"
@@ -1762,7 +1634,7 @@ export default function DashboardPage() {
                 id="create-api-key-btn"
                 onClick={handleCreateApiKey}
                 disabled={creatingKey || !selectedProject}
-                className="btn-primary text-xs flex items-center gap-1.5 shadow-sm disabled:opacity-50 cursor-pointer"
+                className="btn-primary text-xs flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
               >
                 {creatingKey ? (
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -1774,20 +1646,20 @@ export default function DashboardPage() {
             </div>
 
             {/* Keys List */}
-            <div className="border border-[#262626] bg-[#0c0c0c] rounded-lg overflow-hidden shadow-sm">
+            <div className="border border-border bg-surface rounded-lg overflow-hidden">
               {loadingKeys ? (
-                <div className="p-8 text-center text-xs text-neutral-500 flex items-center justify-center gap-2">
+                <div className="p-8 text-center text-xs text-neutral-400 flex items-center justify-center gap-2">
                   <RefreshCw className="w-4 h-4 animate-spin text-neutral-400" />
                   Loading credentials...
                 </div>
               ) : apiKeys.length === 0 ? (
                 <div className="p-10 text-center space-y-3">
-                  <div className="w-10 h-10 rounded-full bg-neutral-900 border border-[#222] mx-auto flex items-center justify-center">
-                    <Key className="w-5 h-5 text-neutral-500" />
+                  <div className="w-10 h-10 rounded-full bg-neutral-900 border border-border mx-auto flex items-center justify-center">
+                    <Key className="w-5 h-5 text-neutral-400" />
                   </div>
                   <div className="space-y-1">
                     <p className="text-sm font-medium text-neutral-300">No API keys yet</p>
-                    <p className="text-xs text-neutral-500 max-w-sm mx-auto">
+                    <p className="text-xs text-neutral-400 max-w-sm mx-auto">
                       Use a telemetry key in your application. Keep upload keys out of browser code.
                     </p>
                   </div>
@@ -1805,7 +1677,7 @@ export default function DashboardPage() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
-                      <tr className="border-b border-[#222222] bg-[#111111]/80 text-neutral-400">
+                      <tr className="border-b border-border bg-[#111111]/80 text-neutral-400">
                         <th className="py-3 px-4 font-medium">Key Prefix</th>
                         <th className="py-3 px-4 font-medium">Created</th>
                         <th className="py-3 px-4 font-medium">Last Used</th>
@@ -1818,19 +1690,19 @@ export default function DashboardPage() {
                         const isRevoked = Boolean(key.revoked_at)
                         return (
                           <tr key={key.id} className="hover:bg-neutral-900/40 transition-colors">
-                            <td className="py-3.5 px-4 font-mono font-medium text-neutral-200">
-                              <span className="bg-neutral-900 px-2 py-0.5 rounded border border-[#2a2a2a]">
+                            <td className="py-3 px-4 font-mono font-medium text-neutral-200">
+                              <span className="bg-neutral-900 px-2 py-0.5 rounded-md border border-[#2a2a2a]">
                                 {key.prefix}... · {key.scope}
                               </span>
                             </td>
-                            <td className="py-3.5 px-4 text-neutral-400">
+                            <td className="py-3 px-4 text-neutral-400">
                               {new Date(key.created_at).toLocaleDateString(undefined, {
                                 month: 'short',
                                 day: 'numeric',
                                 year: 'numeric',
                               })}
                             </td>
-                            <td className="py-3.5 px-4 text-neutral-400">
+                            <td className="py-3 px-4 text-neutral-400">
                               {key.last_used_at ? (
                                 new Date(key.last_used_at).toLocaleDateString(undefined, {
                                   month: 'short',
@@ -1839,32 +1711,32 @@ export default function DashboardPage() {
                                   minute: '2-digit',
                                 })
                               ) : (
-                                <span className="text-neutral-600">Never</span>
+                                <span className="text-neutral-400">Never</span>
                               )}
                             </td>
-                            <td className="py-3.5 px-4">
+                            <td className="py-3 px-4">
                               {isRevoked ? (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-red-950/60 text-red-400 border border-red-900/50">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-red-950/60 text-red-400 border border-red-900/50">
                                   <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
                                   Revoked
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-emerald-950/60 text-emerald-400 border border-emerald-900/50">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-emerald-950/60 text-emerald-400 border border-emerald-900/50">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 " />
                                   Active
                                 </span>
                               )}
                             </td>
-                            <td className="py-3.5 px-4 text-right">
+                            <td className="py-3 px-4 text-right">
                               {!isRevoked && (
                                 <button
                                   onClick={() => handleRevokeKey(key.id)}
                                   disabled={revokingId === key.id}
-                                  className="text-neutral-400 hover:text-red-400 transition-colors inline-flex items-center gap-1 p-1 rounded hover:bg-neutral-800 disabled:opacity-50"
+                                  className="text-neutral-400 hover:text-red-400 transition-colors inline-flex items-center gap-1 p-1 rounded-md hover:bg-neutral-800 disabled:opacity-50"
                                   title="Revoke API Key"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
-                                  <span className="text-[11px]">Revoke</span>
+                                  <span className="text-xs">Revoke</span>
                                 </button>
                               )}
                             </td>
@@ -1881,7 +1753,7 @@ export default function DashboardPage() {
 
         {/* Integration Guide Box (only relevant next to the API keys) */}
         {activeTab === 'apikeys' && (
-          <section className="border border-[#222222] bg-[#0a0a0a] rounded-lg p-5 space-y-3">
+          <section className="border border-border bg-[#0a0a0a] rounded-lg p-5 space-y-3">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-neutral-400">
               <Terminal className="w-4 h-4 text-neutral-300" />
               Quick Setup
@@ -1889,28 +1761,28 @@ export default function DashboardPage() {
             <p className="text-xs text-neutral-400 leading-relaxed">
               Configure your environment with your generated key to begin capturing crashes:
             </p>
-            <div className="bg-black border border-[#222] p-3 rounded font-mono text-xs text-neutral-300 select-all">
+            <div className="bg-black border border-border p-3 rounded-md font-mono text-xs text-neutral-300 select-all">
               TRIAGE_API_KEY=tk_live_...
             </div>
           </section>
         )}
-      </main>
+      </ProjectShell>
 
       {/* New Project Modal */}
       {showNewProjectModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
-          <div className="bg-[#0f0f0f] border border-[#333333] max-w-md w-full p-6 rounded-xl shadow-2xl space-y-4">
+        <Dialog label="New project" onDismiss={() => setShowNewProjectModal(false)}>
+          <div className="bg-[#0f0f0f] border border-border max-w-md w-full p-6 rounded-lg space-y-4">
             <div className="flex items-center gap-2.5">
               <FolderPlus className="w-5 h-5 text-white" />
               <h3 className="text-base font-semibold text-white">Create New Project</h3>
             </div>
             <form onSubmit={handleCreateProject} className="space-y-4">
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-neutral-400">Project Name</label>
+                <label htmlFor="project-name" className="text-sm font-medium">Project name</label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. backend-api, web-app"
+                  id="project-name" placeholder="e.g. backend-api"
                   value={newProjectName}
                   onChange={(e) => setNewProjectName(e.target.value)}
                   className="input-field rounded-md"
@@ -1935,13 +1807,13 @@ export default function DashboardPage() {
               </div>
             </form>
           </div>
-        </div>
+        </Dialog>
       )}
 
       {/* Secret Key Modal */}
       {createdKeyData && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
-          <div className="bg-[#0f0f0f] border border-[#333333] max-w-lg w-full p-6 rounded-xl shadow-2xl space-y-5 animate-scale-up">
+        <Dialog label="Save key">
+          <div className="bg-[#0f0f0f] border border-border max-w-lg w-full p-6 rounded-lg space-y-5 ">
             <div className="flex items-start gap-3">
               <div className="p-2.5 rounded-full bg-neutral-900 border border-[#333] text-white">
                 <Shield className="w-5 h-5 text-emerald-400" />
@@ -1963,21 +1835,21 @@ export default function DashboardPage() {
             </div>
 
             <div className="space-y-2">
-              <label className="text-[11px] uppercase tracking-wider text-neutral-400 font-mono">
+              <label className="text-xs uppercase tracking-wider text-neutral-400 font-mono">
                 Environment Variable
               </label>
-              <div className="flex items-center gap-2 bg-black border border-[#333333] p-2.5 rounded-lg group focus-within:border-white transition-colors">
+              <div className="flex items-center gap-2 bg-black border border-border p-2.5 rounded-lg group focus-within:border-white transition-colors">
                 <input
                   type="text"
                   readOnly
                   value={`${createdKeyData.scope === 'upload' ? 'TRIAGE_UPLOAD_KEY' : 'TRIAGE_API_KEY'}=${createdKeyData.raw_key}`}
-                  className="bg-transparent font-mono text-xs text-neutral-200 w-full focus:outline-none select-all"
+                  className="bg-transparent font-mono text-xs text-neutral-200 w-full select-all"
                   id="api-key-display-input"
                 />
                 <button
                   id="copy-key-btn"
                   onClick={handleCopyKey}
-                  className="px-3 py-1 bg-white text-black text-xs font-semibold rounded hover:bg-neutral-200 transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  className="px-3 py-1 bg-white text-black text-xs font-semibold rounded-md hover:bg-neutral-200 transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer"
                 >
                   {copied ? (
                     <>
@@ -2004,14 +1876,14 @@ export default function DashboardPage() {
               </button>
             </div>
           </div>
-        </div>
+        </Dialog>
       )}
 
       {/* Incident Context & AST Slice Modal */}
       {showContextModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#0d0d0d] border border-[#333] rounded-xl max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
-            <div className="px-5 py-4 border-b border-[#222] flex items-center justify-between">
+        <Dialog label="Incident details" variant="drawer" onDismiss={() => setShowContextModal(false)}>
+          <div className="flex flex-col h-full overflow-hidden">
+            <div className="px-5 py-4 border-b border-border flex items-center justify-between">
               <div className="flex items-center gap-2.5 min-w-0">
                 <Bug className="w-4 h-4 text-rose-400 shrink-0" />
                 <h3 className="text-sm font-semibold text-white truncate">
@@ -2021,8 +1893,8 @@ export default function DashboardPage() {
                 </h3>
               </div>
               <button
-                onClick={() => setShowContextModal(false)}
-                className="text-neutral-400 hover:text-white p-1 rounded cursor-pointer"
+                aria-label="Close incident details" onClick={() => setShowContextModal(false)}
+                className="text-neutral-400 hover:text-white p-1 rounded-md cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2061,7 +1933,7 @@ export default function DashboardPage() {
                   </label>
 
                   {/* Location & Enclosing Symbol */}
-                  <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono bg-black/60 border border-[#222] rounded-lg px-3.5 py-2.5">
+                  <div className="flex flex-wrap items-center gap-3 text-xs font-mono bg-black/60 border border-border rounded-lg px-3.5 py-2.5">
                     <span className="text-neutral-400">
                       File:{' '}
                       <span className="text-white font-semibold">
@@ -2070,12 +1942,12 @@ export default function DashboardPage() {
                       {selectedIncidentContext.incident.line ? `:${selectedIncidentContext.incident.line}` : ''}
                     </span>
                     {selectedIncidentContext.enclosing_symbol && (
-                      <span className="px-2 py-0.5 rounded bg-sky-950/50 border border-sky-800 text-sky-300">
+                      <span className="px-2 py-0.5 rounded-md bg-neutral-950/50 border border-neutral-800 text-neutral-300">
                         Symbol: {selectedIncidentContext.enclosing_symbol}
                       </span>
                     )}
                     {selectedIncidentContext.start_line && selectedIncidentContext.end_line && (
-                      <span className="text-neutral-500">
+                      <span className="text-neutral-400">
                         (lines {selectedIncidentContext.start_line}–{selectedIncidentContext.end_line})
                       </span>
                     )}
@@ -2084,7 +1956,7 @@ export default function DashboardPage() {
                   {/* Correlated Static Findings */}
                   {selectedIncidentContext.correlated_findings.length > 0 && (
                     <div className="space-y-2">
-                      <div className="text-[11px] uppercase tracking-wider text-amber-400 font-semibold">
+                      <div className="text-xs uppercase tracking-wider text-amber-400 font-semibold">
                         Correlated Static Analysis Findings ({selectedIncidentContext.correlated_findings.length})
                       </div>
                       <div className="space-y-2">
@@ -2103,15 +1975,15 @@ export default function DashboardPage() {
 
                   {/* AST Code Slice */}
                   <div className="space-y-2">
-                    <div className="text-[11px] uppercase tracking-wider text-neutral-400 font-semibold">
+                    <div className="text-xs uppercase tracking-wider text-neutral-400 font-semibold">
                       AST-Scoped Code Slice
                     </div>
                     {selectedIncidentContext.code_slice ? (
-                      <pre className="p-3.5 rounded-lg bg-black border border-[#222] font-mono text-[11px] text-neutral-200 overflow-x-auto leading-relaxed">
+                      <pre className="p-3.5 rounded-lg bg-black border border-border font-mono text-xs text-neutral-200 overflow-x-auto leading-relaxed">
                         {selectedIncidentContext.code_slice}
                       </pre>
                     ) : (
-                      <div className="p-4 rounded-lg border border-dashed border-[#333] text-neutral-500 text-center">
+                      <div className="p-4 rounded-lg border border-dashed border-[#333] text-neutral-400 text-center">
                         No matching source available. Push your codebase with <code className="text-neutral-300">npx triage push</code>.
                       </div>
                     )}
@@ -2120,10 +1992,10 @@ export default function DashboardPage() {
                   {/* Imports */}
                   {selectedIncidentContext.imports.length > 0 && (
                     <div className="space-y-2">
-                      <div className="text-[11px] uppercase tracking-wider text-neutral-400 font-semibold">
+                      <div className="text-xs uppercase tracking-wider text-neutral-400 font-semibold">
                         File Imports ({selectedIncidentContext.imports.length})
                       </div>
-                      <pre className="p-3 rounded-lg bg-black/60 border border-[#222] font-mono text-[11px] text-neutral-400 overflow-x-auto leading-relaxed">
+                      <pre className="p-3 rounded-lg bg-black/60 border border-border font-mono text-xs text-neutral-400 overflow-x-auto leading-relaxed">
                         {selectedIncidentContext.imports.join('\n')}
                       </pre>
                     </div>
@@ -2132,14 +2004,14 @@ export default function DashboardPage() {
                   {/* Related Project Docs (RAG) */}
                   {selectedIncidentContext.related_docs && selectedIncidentContext.related_docs.length > 0 && (
                     <div className="space-y-2">
-                      <div className="text-[11px] uppercase tracking-wider text-violet-400 font-semibold">
+                      <div className="text-xs uppercase tracking-wider text-neutral-400 font-semibold">
                         Related Project Docs ({selectedIncidentContext.related_docs.length})
                       </div>
                       <div className="space-y-2">
                         {selectedIncidentContext.related_docs.map((doc) => (
-                          <div key={doc.id} className="p-3 rounded-lg bg-violet-950/20 border border-violet-800/50 space-y-1">
-                            <div className="flex items-center justify-between font-mono text-[11px]">
-                              <span className="text-violet-300 font-semibold">{doc.source_file}</span>
+                          <div key={doc.id} className="p-3 rounded-lg bg-neutral-950/20 border border-neutral-800/50 space-y-1">
+                            <div className="flex items-center justify-between font-mono text-xs">
+                              <span className="text-neutral-300 font-semibold">{doc.source_file}</span>
                               <span className="text-neutral-400">similarity: {(doc.score * 100).toFixed(1)}%</span>
                             </div>
                             <p className="text-neutral-300 whitespace-pre-wrap leading-relaxed">{doc.content}</p>
@@ -2151,29 +2023,29 @@ export default function DashboardPage() {
 
                   {/* Raw Stack Trace */}
                   <div className="space-y-2">
-                    <div className="text-[11px] uppercase tracking-wider text-neutral-400 font-semibold">
+                    <div className="text-xs uppercase tracking-wider text-neutral-400 font-semibold">
                       Stack Trace
                     </div>
-                    <pre className="p-3 rounded-lg bg-black/60 border border-[#222] font-mono text-[11px] text-neutral-400 overflow-x-auto whitespace-pre-wrap leading-relaxed max-h-40">
+                    <pre className="p-3 rounded-lg bg-black/60 border border-border font-mono text-xs text-neutral-400 overflow-x-auto whitespace-pre-wrap leading-relaxed max-h-40">
                       {selectedIncidentContext.stack}
                     </pre>
                   </div>
 
                   {/* AI repair proposal */}
-                  <div className="pt-3 border-t border-[#222] space-y-3">
+                  <div className="pt-3 border-t border-border space-y-3">
                     <div className="flex items-center justify-between">
                       <div>
-                        <div className="text-[11px] uppercase tracking-wider text-emerald-400 font-semibold">
+                        <div className="text-xs uppercase tracking-wider text-emerald-400 font-semibold">
                           AI repair proposal
                         </div>
-                        <p className="text-[11px] text-neutral-500 mt-0.5">
+                        <p className="text-sm text-neutral-400">
                           Uses code and related docs to propose a patch. Static checks only. Run your tests before applying.
                         </p>
                       </div>
                       <button
                         onClick={handleTriggerRepair}
                         disabled={runningRepair || !selectedIncidentContext.snapshot_id || !selectedIncidentContext.matched_file}
-                        className="bg-emerald-500 text-black hover:bg-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed text-xs font-semibold px-3 py-1.5 rounded flex items-center gap-1.5 cursor-pointer"
+                        className="bg-emerald-500 text-black hover:bg-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed text-xs font-semibold px-3 py-1.5 rounded-md flex items-center gap-1.5 cursor-pointer"
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${runningRepair ? 'animate-spin' : ''}`} />
                         {runningRepair ? 'Generating & Checking…' : 'Generate AI Fix'}
@@ -2187,16 +2059,16 @@ export default function DashboardPage() {
                     )}
 
                     {repairAttempt && (
-                      <div className="border border-[#262626] bg-black/70 rounded-lg p-3.5 space-y-3">
+                      <div className="border border-border bg-black/70 rounded-lg p-3.5 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <RepairStatus status={repairAttempt.status} />
-                            <span className="text-neutral-400 font-mono text-[11px]">
+                            <span className="text-neutral-400 font-mono text-xs">
                               Attempts: {repairAttempt.attempts}/3
                             </span>
                           </div>
                           {repairAttempt.patched_file && (
-                            <span className="font-mono text-[11px] text-neutral-300">
+                            <span className="font-mono text-xs text-neutral-300">
                               {repairAttempt.patched_file}
                             </span>
                           )}
@@ -2210,7 +2082,7 @@ export default function DashboardPage() {
                         )}
 
                         {repairAttempt.error && (
-                          <div className="text-rose-300 text-[11px] font-mono">
+                          <div className="text-rose-300 text-xs font-mono">
                             {repairAttempt.error}
                           </div>
                         )}
@@ -2222,11 +2094,11 @@ export default function DashboardPage() {
                             <div className="space-y-1.5">
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex items-center gap-2">
-                                  <span className="text-[10px] uppercase tracking-wider text-neutral-500 font-semibold">
+                                  <span className="text-xs uppercase tracking-wider text-neutral-400 font-semibold">
                                     Proposed Diff
                                   </span>
                                   {startLine && (
-                                    <span className="px-2 py-0.5 rounded bg-sky-950/50 border border-sky-800/70 text-sky-300 font-mono text-[10px]">
+                                    <span className="px-2 py-0.5 rounded-md bg-neutral-950/50 border border-neutral-800/70 text-neutral-300 font-mono text-xs">
                                       Replace lines {startLine}{endLine && endLine !== startLine ? `–${endLine}` : ''} in {repairAttempt.patched_file}
                                     </span>
                                   )}
@@ -2239,7 +2111,7 @@ export default function DashboardPage() {
                                         setCopiedCleanCode(true)
                                         setTimeout(() => setCopiedCleanCode(false), 2000)
                                       }}
-                                      className="bg-emerald-500/20 text-emerald-300 border border-emerald-700/60 hover:bg-emerald-500/30 text-[11px] px-2.5 py-1 rounded flex items-center gap-1.5 cursor-pointer"
+                                      className="bg-emerald-500/20 text-emerald-300 border border-emerald-700/60 hover:bg-emerald-500/30 text-xs px-2.5 py-1 rounded-md flex items-center gap-1.5 cursor-pointer"
                                     >
                                       {copiedCleanCode ? (
                                         <>
@@ -2260,7 +2132,7 @@ export default function DashboardPage() {
                                       setCopiedDiff(true)
                                       setTimeout(() => setCopiedDiff(false), 2000)
                                     }}
-                                    className="btn-outline text-[11px] px-2.5 py-1 flex items-center gap-1.5 hover:bg-neutral-900 cursor-pointer"
+                                    className="btn-outline text-xs px-2.5 py-1 flex items-center gap-1.5 hover:bg-neutral-900 cursor-pointer"
                                   >
                                     {copiedDiff ? (
                                       <>
@@ -2276,7 +2148,7 @@ export default function DashboardPage() {
                                   </button>
                                 </div>
                               </div>
-                              <pre className="p-3 rounded bg-[#070707] border border-[#222] font-mono text-[11px] text-emerald-200 overflow-x-auto leading-relaxed select-all">
+                              <pre className="p-3 rounded-md bg-[#070707] border border-border font-mono text-xs text-emerald-200 overflow-x-auto leading-relaxed select-all">
                                 {repairAttempt.diff}
                               </pre>
                             </div>
@@ -2284,7 +2156,7 @@ export default function DashboardPage() {
                         })()}
 
                         {repairAttempt.verification_logs && (
-                          <div className="text-[11px] font-mono text-neutral-400 bg-neutral-950 border border-[#222] rounded p-2">
+                          <div className="text-xs font-mono text-neutral-400 bg-neutral-950 border border-border rounded-md p-2">
                             {repairAttempt.verification_logs}
                           </div>
                         )}
@@ -2295,8 +2167,8 @@ export default function DashboardPage() {
               )}
             </div>
           </div>
-        </div>
+        </Dialog>
       )}
-    </div>
+    </>
   )
 }
