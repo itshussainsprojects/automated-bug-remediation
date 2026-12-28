@@ -1,46 +1,57 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: Geist;
+  src: url("./assets/fonts/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("./assets/fonts/GeistMono-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
 @theme {
-  --color-background: #000000;
-  --color-foreground: #ffffff;
-  --color-border: #333333;
-
-  /* Modal animations (used as animate-fade-in / animate-scale-up) */
-  --animate-fade-in: fade-in 0.15s ease-out;
-  --animate-scale-up: scale-up 0.15s ease-out;
-
-  @keyframes fade-in {
-    from { opacity: 0; }
-    to { opacity: 1; }
-  }
-
-  @keyframes scale-up {
-    from { opacity: 0; transform: scale(0.95); }
-    to { opacity: 1; transform: scale(1); }
-  }
+  --font-sans: Geist, system-ui, sans-serif;
+  --font-mono: "Geist Mono", monospace;
+  --color-background: #000;
+  --color-foreground: #fff;
+  --color-surface: #0a0a0a;
+  --color-raised: #171717;
+  --color-border: #292929;
+  --color-muted: #a1a1a1;
+  --default-transition-duration: 180ms;
 }
 
 @layer base {
-  body {
-    background-color: var(--color-background);
-    color: var(--color-foreground);
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-  }
+  html { color-scheme: dark; scroll-padding-top: 76px; }
+  body { background: var(--color-background); color: var(--color-foreground); -webkit-font-smoothing: antialiased; }
+  button, select { cursor: pointer; min-height: 28px; }
+  button, select, input { border-radius: 6px; transition: background-color 180ms, color 180ms, border-color 180ms; }
+  button:disabled { cursor: not-allowed; opacity: .5; }
+  .lucide { flex-shrink: 0; stroke-width: 1.65; }
+  select { max-width: 100%; text-overflow: ellipsis; }
+  option { background: var(--color-raised); color: white; }
+  pre { max-width: 100%; overflow-x: auto; }
+  ::selection { background: #474747; color: white; }
 }
 
 @layer components {
-  .btn-primary {
-    @apply bg-white text-black px-4 py-2 text-sm font-medium hover:bg-neutral-200 transition-colors border border-transparent outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 focus-visible:ring-offset-2 focus-visible:ring-offset-black;
+  .brand { display: inline-flex; align-items: center; gap: 9px; font-size: 16px; font-weight: 600; letter-spacing: -.04em; white-space: nowrap; }
+  .btn-primary, .btn-outline {
+    @apply inline-flex items-center justify-center gap-2 min-h-9 px-3.5 py-2 text-sm font-medium border whitespace-nowrap;
   }
-  .btn-outline {
-    @apply bg-transparent text-white px-4 py-2 text-sm font-medium border border-[#333333] hover:border-white transition-colors outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 focus-visible:ring-offset-2 focus-visible:ring-offset-black;
-  }
-  .card {
-    @apply border border-[#333333] bg-[#0a0a0a] p-6;
-  }
+  .btn-primary { @apply text-black bg-white border-transparent enabled:hover:bg-neutral-200; }
+  .btn-outline { @apply text-white bg-surface border-neutral-700 enabled:hover:bg-raised enabled:hover:border-neutral-500; }
+  .card { @apply border border-border bg-surface rounded-lg p-4 sm:p-6; }
   .input-field {
-    @apply w-full bg-black border border-[#333333] px-3 py-2 text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-white transition-colors;
+    @apply w-full min-w-0 bg-surface border border-neutral-700 px-3 py-2 text-sm text-white placeholder-neutral-500 hover:border-neutral-500 focus:border-white;
   }
+}
+:focus-visible { outline: 2px solid #ddd; outline-offset: 2px; }
+html:has(dialog[open]) { overflow: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
 }

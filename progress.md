@@ -2,7 +2,24 @@
 
 The local demo now captures browser and server errors, matches them to uploaded source, and shows a Gemini repair in the dashboard. **Verification is static only.** A passing patch still needs human review and runtime tests before anyone applies it.
 
-## Latest verification
+## 2026-12-26 — Redesigned dashboard and live Gemini verification
+
+The [project shell](frontend/src/components/ProjectShell.tsx) replaces horizontal tabs with a collapsible sidebar, a mobile menu and a fluid workspace. The top bar contains the text-only brand, project selector and project creation. Sign out sits at the bottom of navigation. Incidents open in a drawer, with stacked rows on narrow screens. [Login and signup](frontend/src/components/AuthLayout.tsx) share the split layout, local Geist fonts and a diagnostic animation that respects reduced motion.
+
+**The final Chrome run passed end to end.** Docker Compose served Vite, FastAPI and PostgreSQL. The Express demo ran locally. The backend included a pre-existing, uncommitted change to `backend/app/core/rag.py`. This frontend commit excludes that change. The test explicitly indexed documents before retrieval.
+
+| Check | Observed result |
+| --- | --- |
+| Session and navigation | Checked protected redirects, signup validation, login, refresh, project switching, desktop and mobile sign-out, sidebar collapse and all six sections at 1320, 768 and 360 px. No page overflow or uncaught dashboard errors in the final run. |
+| Keys and upload | Created separate upload and telemetry keys. The CLI uploaded eight files under release `v1.0.0` from a temporary demo copy including the README walkthrough. No `.env` appeared in the snapshot. PostgreSQL confirmed zero active keys across the three test projects after revocation. |
+| Incident capture | The browser handler at `Counter.jsx:85` returned HTTP 202 from ingestion. The dashboard also displayed the Express error at `server.js:67`. Opening that row selected the matching release and snapshot automatically. |
+| Retrieval and scan | `gemini-embedding-2` indexed two files into six chunks. Search returned five hits. The streamed full scan completed with two findings and a health score of 87/100. |
+| Repair and history | Two of three live `gemini-3.5-flash-lite` requests produced a patch that passed static checks in one attempt. Both replaced the undefined items value with an empty array in `server.js`. Reopening the incident after reload restored the result. No patch was applied or executed. |
+| Local checks | Production build with TypeScript, Oxlint, two replacement tests and both demo tests passed. |
+
+The first run timed out after repair review because the test looked for incident rows while API keys & telemetry was still open. The corrected test checks that project switching preserves the section, then opens Runtime incidents. The second run recorded a Gemini chat failure. HTTP 201 meant an attempt was saved, and its status was `failed`. The provider cause was unavailable. The final run passed without a product code change.
+
+## Earlier verification
 
 | Check | Recorded result |
 | --- | --- |
@@ -127,7 +144,7 @@ The Structure tab shows indexing status, retry for failures and semantic search.
 | Gemini | `gemini-3.5-flash-lite` | `gemini-embedding-2` |
 | OpenAI | `gpt-4.1-mini` | `text-embedding-3-small` |
 
-The [AI settings panel](frontend/src/pages/AiPanel.tsx) lets owners choose chat and embedding models independently. It explains which code, documents and queries go to each provider and that usage may incur charges.
+[AI settings](frontend/src/pages/AiPanel.tsx) lets project owners choose models, manage provider credentials and enable automatic documentation indexing. A saved project key takes precedence over the server environment key. **API keys & telemetry** manages Triage SDK and snapshot upload keys. Repairs and search still send relevant code, documents or queries to the configured providers and may incur charges.
 
 - [Project settings](backend/app/api/routers/ai.py) support saving, replacing, testing and deleting provider keys. A test makes one model metadata request. It checks access only. Generation quota can still be exhausted.
 - [Provider code](backend/app/core/llm.py) confines LangChain to the chat adapter. Fernet encrypts project credentials with a key held outside PostgreSQL. Responses expose availability flags only. Deletion restores the optional server default.
