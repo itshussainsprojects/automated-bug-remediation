@@ -5,12 +5,20 @@ from slowapi import _rate_limit_exceeded_handler
 
 from app.api.routers import ai, auth, projects, sdk, ingest, snapshots, scans, vuln_audit, orchestration, rag, repair
 from app.db.session import engine
+import asyncio
 import contextlib
+from app.core.index_jobs import run_recovery
 
 @contextlib.asynccontextmanager
 async def lifespan(app: FastAPI):
-    yield
-    await engine.dispose()
+    worker = asyncio.create_task(run_recovery(engine))
+    try:
+        yield
+    finally:
+        worker.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await worker
+        await engine.dispose()
 
 app = FastAPI(title="Triage Engine API", lifespan=lifespan)
 

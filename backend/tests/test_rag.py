@@ -14,6 +14,7 @@ import pytest_asyncio
 from httpx import AsyncClient, ASGITransport
 
 from app.main import app
+from app.core.config import settings
 from app.api.deps import get_current_user
 from app.core.rag import extract_doc_files, split_text, EMBEDDING_DIM
 from app.models.user import User
@@ -90,7 +91,8 @@ def make_client(current_user: User) -> AsyncClient:
 
 
 @pytest.mark.asyncio
-async def test_index_and_status(test_db, db_session, user, project):
+async def test_index_and_status(test_db, db_session, user, project, monkeypatch):
+    monkeypatch.setattr(settings, 'GEMINI_API_KEY', 'fake')
     with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
         with zipfile.ZipFile(tmp, "w") as zf:
             zf.writestr("README.md", "# Triage Demo\nAlways use api.ts for HTTP calls.")
@@ -115,11 +117,10 @@ async def test_index_and_status(test_db, db_session, user, project):
             mock_embed.side_effect = lambda texts, **kwargs: [fake_vec for _ in texts]
 
             async with make_client(user) as client:
-                resp = await client.post(f"/projects/{project.id}/rag/index")
+                resp = await client.put(f"/projects/{project.id}/ai", json={
+                    "auto_index": True, "chat_model": project.chat_model,
+                    "embedding_model": project.embedding_model})
                 assert resp.status_code == 200, resp.text
-                data = resp.json()
-                assert data["files_indexed"] == 2
-                assert data["chunks_indexed"] == 2
 
                 status_resp = await client.get(f"/projects/{project.id}/rag/status")
                 assert status_resp.status_code == 200
@@ -135,13 +136,14 @@ async def test_index_and_status(test_db, db_session, user, project):
 @pytest.mark.asyncio
 async def test_rag_ownership_check(test_db, other_user, project):
     async with make_client(other_user) as client:
-        resp = await client.post(f"/projects/{project.id}/rag/index")
+        resp = await client.post(f"/projects/{project.id}/rag/retry")
         assert resp.status_code == 404
 
 
 @pytest.mark.asyncio
 async def test_rag_search_ranks_by_cosine_similarity(test_db, db_session, user, project):
-    from app.models.doc_chunk import DocChunk
+    from app.models.doc_chunk import DocChunk, DocEmbedding
+    project.auto_index = True
 
     snap = Snapshot(
         id=str(uuid.uuid4()),
@@ -166,7 +168,8 @@ async def test_rag_search_ranks_by_cosine_similarity(test_db, db_session, user, 
             source_file="README.md",
             chunk_index=0,
             content="Database convention: always use AsyncSession.",
-            embedding=vec_a,
+            embedding=DocEmbedding(project_id=project.id, embedding_model=project.embedding_model,
+                                   content_hash="a", vector=vec_a),
         ),
         DocChunk(
             project_id=project.id,
@@ -174,7 +177,8 @@ async def test_rag_search_ranks_by_cosine_similarity(test_db, db_session, user, 
             source_file="package.json",
             chunk_index=0,
             content="Frontend dependencies list.",
-            embedding=vec_b,
+            embedding=DocEmbedding(project_id=project.id, embedding_model=project.embedding_model,
+                                   content_hash="b", vector=vec_b),
         ),
     ])
     await db_session.commit()

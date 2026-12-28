@@ -51,7 +51,6 @@ import {
   CheckCircle2,
   XCircle,
   X,
-  BookOpen,
   Search,
 } from 'lucide-react'
 
@@ -270,10 +269,11 @@ export default function DashboardPage() {
 
   // RAG Docs state
   const [ragStatus, setRagStatus] = useState<RagStatusOut | null>(null)
-  const [indexingDocs, setIndexingDocs] = useState(false)
+  const [retryingIndex, setRetryingIndex] = useState(false)
   const [ragError, setRagError] = useState<string | null>(null)
   const [ragQuery, setRagQuery] = useState('')
-  const [ragResults, setRagResults] = useState<RagSearchHitOut[]>([])
+  const [searchResult, setSearchResult] = useState<{ snapshot: string, hits: RagSearchHitOut[] } | null>(null)
+  const ragResults = searchResult && searchResult.snapshot === ragStatus?.snapshot_id ? searchResult.hits : []
   const [searchingDocs, setSearchingDocs] = useState(false)
 
   // AI Repair state
@@ -443,6 +443,7 @@ export default function DashboardPage() {
       const res = await projectApi.getRagStatus(projectId, signal)
       if (signal?.aborted) return
       setRagStatus(res.data)
+      return res.data
     } catch {
       if (signal?.aborted) return
       setRagStatus(null)
@@ -492,7 +493,7 @@ export default function DashboardPage() {
     setRagStatus(null)
     setRagError(null)
     setRagQuery('')
-    setRagResults([])
+    setSearchResult(null)
     // Loading flags are raised here too, so the fetch effect never sets state synchronously
     const loading = projectId !== null
     setLoadingKeys(loading)
@@ -548,6 +549,23 @@ export default function DashboardPage() {
     }
   }, [projectId, activeTab, incidentLimit, loadIncidents])
 
+  useEffect(() => {
+    if (projectId === null || activeTab !== 'structure') return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    const refresh = async () => {
+      const status = document.hidden ? null : await loadRagStatus(projectId, controller.signal)
+      if (controller.signal.aborted) return
+      if (status?.snapshot_id && status.snapshot_id !== snapshot?.id) {
+        await loadSnapshot(projectId, controller.signal)
+      }
+      const busy = status?.status === 'pending' || status?.status === 'indexing'
+      if (!controller.signal.aborted) timer = setTimeout(refresh, busy ? 2500 : 15000)
+    }
+    void refresh()
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [activeTab, projectId, snapshot?.id, loadRagStatus, loadSnapshot])
+
   const handleLoadMoreIncidents = () => {
     if (projectId === null) return
     const next = Math.min(incidentLimit + INCIDENT_PAGE_SIZE, INCIDENT_MAX_LIMIT)
@@ -559,7 +577,7 @@ export default function DashboardPage() {
     const signal = projectControllerRef.current?.signal
     const { data } = await projectApi.updateAi(id, models)
     if (reindex && !signal?.aborted) {
-      setRagResults([])
+      setSearchResult(null)
       void loadRagStatus(id, signal)
     }
     return data
@@ -641,30 +659,34 @@ export default function DashboardPage() {
     }
   }
 
-  const handleIndexDocs = async () => {
-    if (!selectedProject) return
-    setIndexingDocs(true)
+  const retryIndex = async () => {
+    if (!selectedProject || !ragStatus?.snapshot_id) return
+    const signal = projectControllerRef.current?.signal
+    setRetryingIndex(true)
     setRagError(null)
     try {
-      await projectApi.indexDocs(selectedProject.id)
-      await loadRagStatus(selectedProject.id)
-    } catch (err: any) {
-      setRagError(err.response?.data?.detail || 'Failed to index docs')
+      await projectApi.retryIndex(selectedProject.id, ragStatus.snapshot_id)
+      if (!signal?.aborted) await loadRagStatus(selectedProject.id, signal)
+    } catch {
+      if (!signal?.aborted) setRagError('Could not retry indexing. Refresh the status and try again.')
     } finally {
-      setIndexingDocs(false)
+      setRetryingIndex(false)
     }
   }
 
   const handleSearchDocs = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!selectedProject || !ragQuery.trim()) return
+    if (!selectedProject || !ragQuery.trim() || !ragStatus?.snapshot_id) return
+    const signal = projectControllerRef.current?.signal
     setSearchingDocs(true)
     setRagError(null)
     try {
-      const res = await projectApi.searchDocs(selectedProject.id, ragQuery.trim(), 5)
-      setRagResults(res.data.results)
+      const res = await projectApi.searchDocs(selectedProject.id, ragStatus.snapshot_id, ragQuery.trim(), signal)
+      if (signal?.aborted) return
+      void loadRagStatus(selectedProject.id, signal)
+      setSearchResult({ snapshot: ragStatus.snapshot_id, hits: res.data.results })
     } catch (err: any) {
-      setRagError(err.response?.data?.detail || 'Doc search failed')
+      if (!signal?.aborted) setRagError(err.response?.data?.detail || 'Doc search failed')
     } finally {
       setSearchingDocs(false)
     }
@@ -1198,18 +1220,23 @@ export default function DashboardPage() {
                   <div className="text-xs text-neutral-400 font-mono">
                     Last pushed {new Date(snapshot.created_at).toLocaleString()} • {formatBytes(snapshot.total_bytes)}
                   </div>
-                  <button
-                    onClick={handleIndexDocs}
-                    disabled={indexingDocs}
-                    className="btn-outline text-xs px-3 py-1.5 flex items-center gap-1.5 hover:bg-neutral-900 cursor-pointer disabled:opacity-50"
-                  >
-                    <BookOpen className={`w-3.5 h-3.5 text-violet-400 ${indexingDocs ? 'animate-pulse' : ''}`} />
-                    {indexingDocs ? 'Indexing…' : 'Index Docs (RAG)'}
-                  </button>
                   {ragStatus && (
-                    <span className="px-2.5 py-1 rounded-full bg-violet-950/40 border border-violet-800/60 text-violet-300 text-[11px] font-mono">
-                      {ragStatus.indexed_chunks} chunks indexed
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2 text-xs" role="status">
+                      <span className={ragStatus.status === 'failed' ? 'text-red-300' : 'text-violet-300'}>
+                        {ragStatus.status === 'ready'
+                          ? `Docs ready · ${ragStatus.indexed_files} files · ${ragStatus.indexed_chunks} chunks`
+                          : `Docs · ${ragStatus.status}`}
+                      </span>
+                      {ragStatus.reason && <span className="text-neutral-400">{ragStatus.reason}</span>}
+                      {!ragStatus.enabled && (
+                        <button className="btn-outline text-xs" onClick={() => setActiveTab('ai')}>AI settings</button>
+                      )}
+                      {ragStatus.enabled && ragStatus.status === 'failed' && (
+                        <button className="btn-outline text-xs" disabled={retryingIndex} onClick={retryIndex}>
+                          {retryingIndex ? 'Retrying…' : 'Retry indexing'}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               )}
@@ -1222,7 +1249,7 @@ export default function DashboardPage() {
             )}
 
             {/* Semantic Doc Search (RAG) */}
-            {snapshot && ragStatus && ragStatus.indexed_chunks > 0 && (
+            {snapshot && ragStatus?.enabled && ragStatus.status !== 'failed' && (
               <div className="border border-[#262626] bg-[#0c0c0c] rounded-lg p-4 space-y-3">
                 <form onSubmit={handleSearchDocs} className="flex items-center gap-2">
                   <div className="relative flex-1">
@@ -1237,7 +1264,7 @@ export default function DashboardPage() {
                   </div>
                   <button
                     type="submit"
-                    disabled={searchingDocs || !ragQuery.trim()}
+                    disabled={searchingDocs || !ragQuery.trim() || ragStatus.status === 'indexing' || ragStatus.status === 'pending'}
                     className="btn-outline text-xs px-3 py-1.5 hover:bg-neutral-900 cursor-pointer disabled:opacity-50"
                   >
                     {searchingDocs ? 'Searching…' : 'Search Docs'}

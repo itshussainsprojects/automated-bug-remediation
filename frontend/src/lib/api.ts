@@ -233,13 +233,10 @@ export interface OrchestrationEvent {
   data: Record<string, any>
 }
 
-export interface RagIndexOut {
-  snapshot_id: string
-  files_indexed: number
-  chunks_indexed: number
-}
-
 export interface RagStatusOut {
+  enabled: boolean
+  status: 'pending' | 'indexing' | 'ready' | 'failed' | 'skipped'
+  reason: string | null
   indexed_chunks: number
   indexed_files: number
   snapshot_id: string | null
@@ -296,6 +293,7 @@ export interface SnapshotOption extends Omit<Snapshot, 'tree'> {
 }
 
 export interface ModelSelection {
+  auto_index: boolean
   chat_model: string
   embedding_model: string
 }
@@ -353,12 +351,12 @@ export const projectApi = {
     api.get<OrchestratedScanOut>(`/projects/${projectId}/orchestration/latest`, { signal }),
   getOrchestrationHistory: (projectId: number, signal?: AbortSignal) =>
     api.get<OrchestratedScanOut[]>(`/projects/${projectId}/orchestration/history`, { signal }),
-  indexDocs: (projectId: number) =>
-    api.post<RagIndexOut>(`/projects/${projectId}/rag/index`),
+  retryIndex: (projectId: number, snapshotId: string) =>
+    api.post(`/projects/${projectId}/rag/retry`, null, { params: { snapshot_id: snapshotId } }),
   getRagStatus: (projectId: number, signal?: AbortSignal) =>
     api.get<RagStatusOut>(`/projects/${projectId}/rag/status`, { signal }),
-  searchDocs: (projectId: number, q: string, k = 5, signal?: AbortSignal) =>
-    api.get<RagSearchOut>(`/projects/${projectId}/rag/search?q=${encodeURIComponent(q)}&k=${k}`, { signal }),
+  searchDocs: (projectId: number, snapshotId: string, q: string, signal?: AbortSignal) =>
+    api.get<RagSearchOut>(`/projects/${projectId}/rag/search`, { params: { q, snapshot_id: snapshotId }, signal }),
   triggerRepair: (projectId: number, incidentId: number, snapshot_id: string, signal?: AbortSignal) =>
     api.post<FixAttemptOut>(`/projects/${projectId}/incidents/${incidentId}/repair`, null, { params: { snapshot_id }, signal }),
   listRepairs: (projectId: number, incidentId: number, signal?: AbortSignal) =>

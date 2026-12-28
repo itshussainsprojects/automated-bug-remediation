@@ -61,17 +61,22 @@ async def test_credentials_and_reindex(test_db, tmp_path, monkeypatch, caplog):
             with patch("app.core.rag.embed_texts", new_callable=AsyncMock) as embed:
                 assert (await api.put(url, json=models)).status_code == 200
                 embed.assert_not_awaited()
+                models["auto_index"] = True
                 models["embedding_model"] = "text-embedding-3-small"
                 embed.return_value = [[0.1] * 768]
                 assert (await api.put(url, json=models)).status_code == 200
                 embed.assert_awaited_once()
                 assert embed.await_args.args[0] == ["example"]
+                monkeypatch.setattr(settings, "GEMINI_API_KEY", "fake")
                 embed.side_effect = llm.ProviderError("No vectors")
                 models["embedding_model"] = "gemini-embedding-2"
-                assert (await api.put(url, json=models)).status_code == 502
+                # A background failure must leave old vectors intact but invisible to the new model.
+                assert (await api.put(url, json=models)).status_code == 200
+                status = (await api.get(f"/projects/{project.id}/rag/status")).json()
+                assert status["status"] == "failed" and status["indexed_chunks"] == 0
             await db.refresh(project)
-            assert project.embedding_model == "text-embedding-3-small"
-            assert (await db.scalar(select(DocChunk))).embedding_model == project.embedding_model
+            assert project.embedding_model == "gemini-embedding-2"
+            assert (await db.scalar(select(DocChunk))).embedding_model == "text-embedding-3-small"
             assert (await api.delete(key_url)).status_code == 204
             await db.refresh(project)
             assert project.openai_key is None

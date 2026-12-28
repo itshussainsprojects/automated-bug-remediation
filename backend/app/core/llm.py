@@ -18,6 +18,10 @@ class ProviderError(RuntimeError):
     """Only safe, application-defined messages can cross this boundary."""
 
 
+class TransientEmbeddingError(ProviderError):
+    """Transport failures, throttling or temporary provider outages."""
+
+
 class Patch(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     root_cause: str
@@ -155,5 +159,11 @@ async def embed_texts(texts: list[str], *, project: Project, task_type: str) -> 
                     raise ValueError
                 vectors.extend(rows)
         return vectors
+    except httpx.TransportError:
+        raise TransientEmbeddingError("Embedding provider unavailable.") from None
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in (408, 429) or exc.response.status_code >= 500:
+            raise TransientEmbeddingError("Embedding provider temporarily unavailable.") from None
+        raise ProviderError("Embedding request rejected. Check model access and credentials.") from None
     except (httpx.HTTPError, KeyError, TypeError, ValueError, OverflowError):
         raise ProviderError("Embedding request failed or returned invalid vectors.") from None

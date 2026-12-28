@@ -7,7 +7,7 @@ from pathlib import PurePosixPath
 from datetime import datetime, timezone
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
+from fastapi import BackgroundTasks, APIRouter, Depends, HTTPException, UploadFile, File, Form, status
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -20,6 +20,8 @@ from app.models.error_event import ErrorEvent
 from app.models.dependency import Dependency
 from app.schemas.snapshot import SnapshotOut, SnapshotListItem, SnapshotSummary, DependencyOut
 from app.core.manifest_parser import parse_manifests
+from app.core.index_jobs import enqueue, ensure_index
+from app.core.rag import clean_cache
 
 router = APIRouter()
 
@@ -79,6 +81,7 @@ def _filter_archive(data: bytes):
 
 @router.post("/snapshots", status_code=status.HTTP_201_CREATED, response_model=SnapshotOut)
 async def upload_snapshot(
+    background: BackgroundTasks,
     file: UploadFile = File(...),
     release: str | None = Form(None, max_length=100),
     project: Project = Depends(get_upload_project),
@@ -111,6 +114,8 @@ async def upload_snapshot(
         tree=tree,
         archive_path=archive_file_path,
     )
+    project = await db.get(Project, project.id, with_for_update=True, populate_existing=True)
+    enqueue(snapshot, project)
     db.add(snapshot)
     await db.flush()
 
@@ -129,7 +134,7 @@ async def upload_snapshot(
     past_snapshots_res = await db.execute(
         select(Snapshot)
         .where(Snapshot.project_id == project.id)
-        .order_by(Snapshot.created_at.desc())
+        .order_by(Snapshot.created_at.desc(), Snapshot.id.desc())
     )
     past_snapshots = past_snapshots_res.scalars().all()
     if len(past_snapshots) > MAX_SNAPSHOTS_TO_KEEP:
@@ -143,8 +148,13 @@ async def upload_snapshot(
                 pass
             await db.delete(old_snap)
 
+        await db.flush()
+        await clean_cache(db, project.id)
+
     await db.commit()
     await db.refresh(snapshot)
+    if snapshot.index_status == "pending":
+        background.add_task(ensure_index, db.bind, snapshot.project_id, snapshot.id)
     return snapshot
 
 async def resolve_incident_snapshot(
@@ -188,7 +198,7 @@ async def list_snapshots(
         raise HTTPException(status_code=404, detail="Project not found")
     result = await db.execute(
         select(Snapshot).where(Snapshot.project_id == project_id)
-        .order_by(Snapshot.created_at.desc())
+        .order_by(Snapshot.created_at.desc(), Snapshot.id.desc())
     )
     return [
         SnapshotListItem(
@@ -216,7 +226,7 @@ async def get_latest_snapshot(
     snap_res = await db.execute(
         select(Snapshot)
         .where(Snapshot.project_id == project.id)
-        .order_by(Snapshot.created_at.desc())
+        .order_by(Snapshot.created_at.desc(), Snapshot.id.desc())
         .limit(1)
     )
     latest_snapshot = snap_res.scalar_one_or_none()

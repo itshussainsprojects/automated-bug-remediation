@@ -14,6 +14,8 @@ This log summarizes user-visible changes. See [commit history](https://github.co
 
 ### Changed
 
+- Replace manual document indexing with opt-in background indexing on upload. Reuse unchanged embeddings and keep search and incident context specific to each snapshot. Existing installations need migration `014_snapshot_index` and project-level opt-in.
+
 - Separate project key permissions and strengthen checks on incoming requests, source uploads and proposed repairs.
 
 See [known issues](progress.md#open-issues) for current limitations.

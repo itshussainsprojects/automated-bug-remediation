@@ -18,5 +18,9 @@ class Snapshot(Base):
     tree = Column(JSONB().with_variant(JSONB, "postgresql"), nullable=False)
     archive_path = Column(String(500), nullable=False)
 
+    index_status = Column(String(16), nullable=False, server_default="skipped")
+    index_reason = Column(String(120))
+    index_started = Column(DateTime(timezone=True))
+
     project = relationship("Project", back_populates="snapshots")
     dependencies = relationship("Dependency", back_populates="snapshot", cascade="all, delete-orphan")

@@ -1,17 +1,20 @@
 """Custom document extraction, chunking and project-scoped pgvector retrieval."""
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import os
 import zipfile
 from pathlib import PurePosixPath
 from typing import List, Tuple
 
-from app.core.llm import EMBEDDING_DIM as EMBEDDING_DIM, ProviderError, embed_texts
-from sqlalchemy import delete, func, select
+from app.core.llm import EMBEDDING_DIM as EMBEDDING_DIM, ProviderError, TransientEmbeddingError, embed_texts
+from sqlalchemy import delete, func, select, exists
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.project import Project
-from app.models.doc_chunk import DocChunk
+from app.models.doc_chunk import DocChunk, DocEmbedding
 from app.models.snapshot import Snapshot
 
 DOC_EXTENSIONS = {".md", ".txt", ".rst"}
@@ -75,112 +78,150 @@ def split_text(text: str, chunk_size: int = 500, overlap: int = 80) -> List[str]
     return chunks
 
 
-async def index_snapshot_docs(
-    project_id: int,
-    snapshot: Snapshot,
-    db: AsyncSession,
-) -> dict:
-    """
-    Loads doc files from snapshot, chunks & embeds them, and replaces
-    existing doc_chunks for the project in PostgreSQL.
-    """
-    project = await db.get(Project, project_id, with_for_update=True, populate_existing=True)
-    if not project or snapshot.project_id != project_id or not zipfile.is_zipfile(snapshot.archive_path):
+# Change the namespace when the splitter or provider input format changes.
+CACHE_FORMAT = f"v1:500:80:{EMBEDDING_DIM}:"
+
+
+def digest(text: str) -> str:
+    return hashlib.sha256((CACHE_FORMAT + text).encode()).hexdigest()
+
+
+async def selected_snapshot(db, project_id, snapshot_id=None):
+    stmt = select(Snapshot).where(Snapshot.project_id == project_id)
+    if snapshot_id is not None:
+        stmt = stmt.where(Snapshot.id == snapshot_id)
+    return await db.scalar(stmt.order_by(Snapshot.created_at.desc(), Snapshot.id.desc()).limit(1))
+
+
+async def clean_cache(db, project_id):
+    await db.execute(delete(DocEmbedding).where(
+        DocEmbedding.project_id == project_id,
+        ~exists().where(DocChunk.embedding_id == DocEmbedding.id),
+    ).execution_options(synchronize_session=False))
+
+
+async def prepare_chunks(db, project, snapshot):
+    """Reuse an unchanged file's chunk boundaries and batch only missing vectors."""
+    if not snapshot.archive_path or not os.path.isfile(snapshot.archive_path):
         raise ProviderError("Snapshot archive unavailable.")
-    doc_files = extract_doc_files(snapshot.archive_path)
+    docs = await asyncio.to_thread(extract_doc_files, snapshot.archive_path)
     allowed = {item["path"] for item in snapshot.tree or []}
-    doc_files = [(path, text) for path, text in doc_files if path in allowed]
-    raw_chunks: List[Tuple[str, int, str]] = []  # (source_file, chunk_index, content)
+    sources = {name: text for name, text in docs if name in allowed}
+    reusable = {}
+    hashes = {name: digest(text) for name, text in sources.items()}
+    previous = await db.execute(select(DocChunk.file_hash, DocChunk.content)
+        .where(DocChunk.project_id == project.id, DocChunk.file_hash.in_(set(hashes.values())))
+        .ext(distinct_on(DocChunk.file_hash, DocChunk.chunk_index))
+        .order_by(DocChunk.file_hash, DocChunk.chunk_index))
+    for file_hash, content in previous:
+        reusable.setdefault(file_hash, []).append(content)
 
-    for source_file, text in doc_files:
-        for idx, chunk in enumerate(split_text(text)):
-            raw_chunks.append((source_file, idx, chunk))
+    chunks = []
+    unique = {}
+    for name, text in sources.items():
+        file_hash = hashes[name]
+        for idx, part in enumerate(reusable.get(file_hash) or split_text(text)):
+            key = digest(part)
+            unique[key] = part
+            chunks.append((name, file_hash, idx, key))
+    existing = dict((await db.execute(select(DocEmbedding.content_hash, DocEmbedding.id).where(
+        DocEmbedding.project_id == project.id,
+        DocEmbedding.embedding_model == project.embedding_model,
+    ))).all())
+    await db.commit()  # Release the connection during external requests.
+    missing = [key for key in unique if key not in existing]
+    vectors = {}
+    for offset in range(0, len(missing), 50):
+        batch = missing[offset:offset + 50]
+        for attempt in range(3):
+            # A user may disable indexing or switch providers during a batch or backoff.
+            active = await db.scalar(select(Snapshot.id).join(Project).where(
+                Snapshot.id == snapshot.id, Snapshot.project_id == project.id,
+                Snapshot.index_started == snapshot.index_started,
+                Project.auto_index.is_(True), Project.embedding_model == project.embedding_model))
+            await db.commit()
+            if not active:
+                raise ProviderError("Index job superseded.")
+            try:
+                values = await embed_texts([unique[key] for key in batch], project=project,
+                                           task_type="RETRIEVAL_DOCUMENT")
+                break
+            except TransientEmbeddingError:
+                if attempt == 2:
+                    raise
+                await asyncio.sleep(2 ** (attempt + 1))
+        vectors.update(zip(batch, values, strict=True))
+    return chunks, unique, vectors
 
-    # Replace previous chunks for this project
-    await db.execute(delete(DocChunk).where(DocChunk.project_id == project_id))
 
-    if not raw_chunks:
-        return {
-            "snapshot_id": snapshot.id,
-            "files_indexed": 0,
-            "chunks_indexed": 0,
-        }
-
-    embeddings = await embed_texts([c[2] for c in raw_chunks], project=project, task_type="RETRIEVAL_DOCUMENT")
-
-    rows = [
-        DocChunk(
-            project_id=project_id,
-            snapshot_id=snapshot.id,
-            source_file=source_file,
-            chunk_index=chunk_idx,
-            content=content,
-            embedding_model=project.embedding_model,
-            embedding=emb,
-        )
-        for (source_file, chunk_idx, content), emb in zip(raw_chunks, embeddings, strict=True)
-    ]
-    db.add_all(rows)
+async def publish_chunks(db, project, snapshot, prepared):
+    """Called under the project lock after checking consent, model and job identity."""
+    chunks, texts, vectors = prepared
+    ids = dict((await db.execute(select(DocEmbedding.content_hash, DocEmbedding.id).where(
+        DocEmbedding.project_id == project.id, DocEmbedding.embedding_model == project.embedding_model
+    ))).all())
+    # Retention can prune a previously cached vector while the provider is busy.
+    if texts.keys() - (ids.keys() | vectors.keys()):
+        return False
+    new = {key: DocEmbedding(project_id=project.id, embedding_model=project.embedding_model,
+                             content_hash=key, vector=vector)
+           for key, vector in vectors.items() if key not in ids}
+    db.add_all(new.values())
     await db.flush()
+    ids.update({key: entry.id for key, entry in new.items()})
+    await db.execute(delete(DocChunk).where(DocChunk.snapshot_id == snapshot.id,
+                                            DocChunk.project_id == project.id))
+    db.add_all([DocChunk(project_id=project.id, snapshot_id=snapshot.id, source_file=name,
+                         file_hash=file_hash, chunk_index=i, content=texts[key],
+                         embedding_id=ids[key], embedding_model=project.embedding_model)
+                for name, file_hash, i, key in chunks])
+    await db.flush()
+    await clean_cache(db, project.id)
+    return True
 
-    return {
-        "snapshot_id": snapshot.id,
-        "files_indexed": len(doc_files),
-        "chunks_indexed": len(rows),
-    }
 
-
-async def get_rag_status(project_id: int, db: AsyncSession) -> dict:
-    """Return count of indexed chunks and distinct files for a project."""
+async def get_rag_status(project_id: int, db: AsyncSession, snapshot_id: str | None = None) -> dict:
     project = await db.get(Project, project_id)
-    row = (await db.execute(select(
-        func.count(DocChunk.id), func.count(func.distinct(DocChunk.source_file)), func.min(DocChunk.snapshot_id)
-    ).where(DocChunk.project_id == project_id, DocChunk.embedding_model == project.embedding_model))).one()
-    return dict(indexed_chunks=row[0], indexed_files=row[1], snapshot_id=row[2])
+    snap = await selected_snapshot(db, project_id, snapshot_id)
+    result = dict(enabled=project.auto_index, indexed_chunks=0, indexed_files=0,
+                  snapshot_id=snap.id if snap else None, status="skipped", reason=None)
+    if not project.auto_index:
+        result["reason"] = "Enable automatic indexing in AI settings."
+    elif snap:
+        result.update(status=snap.index_status, reason=snap.index_reason)
+        if snap.index_status == "ready":
+            count, files = (await db.execute(select(
+                func.count(DocChunk.id), func.count(func.distinct(DocChunk.source_file))
+            ).where(DocChunk.project_id == project_id, DocChunk.snapshot_id == snap.id,
+                    DocChunk.embedding_model == project.embedding_model))).one()
+            result.update(indexed_chunks=count, indexed_files=files)
+    return result
 
 
-async def retrieve_relevant_docs(
-    project_id: int,
-    query: str,
-    db: AsyncSession,
-    top_k: int = 5,
-    snapshot_id: str | None = None,
-) -> List[dict]:
-    """
-    Retriever: Embeds query and performs cosine similarity search over
-    indexed DocChunk rows for project_id using pgvector.
-    """
+async def retrieve_relevant_docs(project_id: int, query: str, db: AsyncSession,
+                                 top_k: int = 5, snapshot_id: str | None = None) -> list[dict]:
+    from app.core.index_jobs import ensure_index
+
     if not query or not query.strip():
         return []
-
     project = await db.get(Project, project_id)
-    filters = [DocChunk.project_id == project_id, DocChunk.embedding_model == project.embedding_model]
-    if snapshot_id is not None:
-        filters.append(DocChunk.snapshot_id == snapshot_id)
+    if not project or not project.auto_index:
+        return []
+    snapshot = await selected_snapshot(db, project_id, snapshot_id)
+    if not snapshot:
+        return []
+    filters = (DocChunk.project_id == project_id, DocChunk.snapshot_id == snapshot.id,
+               DocChunk.embedding_model == project.embedding_model)
     if not await db.scalar(select(DocChunk.id).where(*filters).limit(1)):
-        return []
+        if not await ensure_index(db.bind, project_id, snapshot.id):
+            return []
+        if not await db.scalar(select(DocChunk.id).where(*filters).limit(1)):
+            return []
     vectors = await embed_texts([query.strip()], project=project, task_type="RETRIEVAL_QUERY")
-    if not vectors:
-        return []
-    query_vec = vectors[0]
-
-    distance = DocChunk.embedding.cosine_distance(query_vec).label("distance")
-    stmt = (
-        select(DocChunk, distance)
-        .where(*filters)
-        .order_by(distance.asc())
-        .limit(top_k)
-    )
-    res = await db.execute(stmt)
-    rows = res.all()
-
-    return [
-        {
-            "id": chunk.id,
-            "source_file": chunk.source_file,
-            "chunk_index": chunk.chunk_index,
-            "content": chunk.content,
-            "score": round(1.0 - float(dist), 4),
-        }
-        for chunk, dist in rows
-    ]
+    distance = DocEmbedding.vector.cosine_distance(vectors[0]).label("distance")
+    rows = await db.execute(select(DocChunk, distance).join(DocChunk.embedding)
+                            .where(*filters, DocEmbedding.project_id == project_id,
+                                   DocEmbedding.embedding_model == project.embedding_model)
+                            .order_by(distance, DocChunk.id).limit(top_k))
+    return [dict(id=chunk.id, source_file=chunk.source_file, chunk_index=chunk.chunk_index,
+                 content=chunk.content, score=round(1.0 - float(dist), 4)) for chunk, dist in rows]

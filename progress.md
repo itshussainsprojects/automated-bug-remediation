@@ -114,9 +114,9 @@ The [incident context route](backend/app/api/routers/projects.py) and [repair ro
 
 [Retrieval](backend/app/core/rag.py) keeps document extraction, overlapping chunks and pgvector cosine search in the application. Only paths in the snapshot tree qualify for indexing. Incident and repair retrieval filter by project, embedding model and selected snapshot.
 
-Both providers return 768-dimensional vectors on request. Different models still use different vector spaces. Changing the embedding model rebuilds the latest snapshot's index when available. A failed reindex rolls back the settings and index together. Changing only the chat model leaves the index intact.
+Both providers return 768-dimensional vectors on request. [Background jobs](backend/app/core/index_jobs.py) index retained snapshots after opt-in or embedding model changes, then each new upload. Identical chunks share vectors within the same project and embedding model. Changing only the chat model leaves the index intact.
 
-The Structure tab offers indexing, status and semantic search. Existing projects with older embeddings should run **Index Docs** once. Older snapshots without matching indexed documents receive no unrelated context.
+The Structure tab shows indexing status, retry for failures and semantic search. [Integration tests](backend/tests/test_auto_index.py) cover incremental updates, consent, snapshot isolation, retention, retries and interrupted jobs.
 
 ## Feature 9 — AI settings, repair and diff review
 

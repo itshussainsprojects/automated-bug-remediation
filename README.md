@@ -97,7 +97,7 @@ try {
 
 1. Open the [demo](http://localhost:3000) or trigger the [intentional server exception](http://localhost:3000/crash-reference-error). The failure is expected.
 2. Open **Runtime Incidents** in the same dashboard project. Verify the release, file and source line. If you uploaded the same release twice, choose the correct snapshot manually.
-3. Optionally run **Run Full Scan** or use **Index Docs** in **Structure**. Indexing needs an embedding credential. Runtime reporting works without an AI key.
+3. Optionally run **Run Full Scan**. For documentation search, configure an embedding key and enable **Automatically index snapshot documentation** in **AI settings**. Runtime reporting works without an AI key.
 4. Configure the chat provider in **AI settings**. Select **Generate AI Fix**, inspect the saved diff and test the behavior in your own environment.
 
 | Repair status | What to do |
@@ -108,7 +108,19 @@ try {
 
 ## AI settings and privacy
 
-Select a chat model and an embedding model independently in the project dashboard. Choose `gemini-3.5-flash-lite` or `gpt-4.1-mini` for chat and `gemini-embedding-2` or `text-embedding-3-small` for embeddings. Both embedding clients explicitly request 768 dimensions. Changing the chat model leaves the index intact. Changing the embedding model rebuilds the latest snapshot’s document index if a snapshot exists. A provider failure rolls back the model selection and index together. Only one set of document chunks is kept per project. Run **Index Docs** once after upgrading an existing project to refresh them.
+Select a chat model and an embedding model independently in the project dashboard. Choose `gemini-3.5-flash-lite` or `gpt-4.1-mini` for chat and `gemini-embedding-2` or `text-embedding-3-small` for embeddings. Both embedding clients explicitly request 768 dimensions. Changing the chat model leaves the index intact.
+
+### Automatic documentation indexing
+
+Back up existing databases and run `alembic upgrade head` from `backend` before starting the updated API. Migration `014_snapshot_index` preserves existing vectors. Indexing starts disabled for every project, including upgraded projects.
+
+Enabling indexing queues retained snapshots. Each subsequent `npx triage push` queues its snapshot after upload. The API indexes documents in the background, so a provider failure leaves the upload intact. Changing the embedding model queues retained snapshots again. Disabling indexing stops retrieval and future batches. Requests already sent cannot be recalled. Existing vectors remain until replaced or no retained snapshot references them.
+
+The indexer reads nonempty Markdown (`.md`), text (`.txt`), reStructuredText (`.rst`), `README`, `package.json`, `pyproject.toml` and `requirements.txt` files in the snapshot tree up to 200 KiB each. SHA-256 hashes identify unchanged files and matching chunks within a project. Vectors are reused only for the same embedding model and chunk format. Each snapshot retains its own file paths and chunk order.
+
+**Structure** shows the latest index status and offers **Retry indexing** after a failure. Saving a matching key queues skipped and failed snapshots. Transient embedding errors get two retries. The API checks pending jobs every 30 seconds and can reclaim interrupted jobs after ten minutes.
+
+Use `GET /projects/{id}/rag/status` or `GET /projects/{id}/rag/search?q=...` with an optional `snapshot_id`. Both default to the latest snapshot. Search can build a missing index on demand. Incidents and repairs use only the selected snapshot and may have no documentation context while indexing is underway. The old manual indexing endpoint has been removed. Use `POST /projects/{id}/rag/retry?snapshot_id=...` for failed jobs.
 
 Enter each provider key in AI settings, test it with a model metadata request, and delete it when no longer needed. Project keys are encrypted with Fernet. Deleting a project key restores the optional server default for that provider. Key checks establish model visibility only. Generation and embedding quotas may differ.
 

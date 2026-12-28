@@ -42,7 +42,7 @@ export function AiPanel({ project, saveModels }: {
     projectApi.getAi(id, controller.signal).then(({ data }) => {
       if (controller.signal.aborted) return
       setSettings(data)
-      setDraft({ chat_model: data.chat_model, embedding_model: data.embedding_model })
+      setDraft({ auto_index: data.auto_index, chat_model: data.chat_model, embedding_model: data.embedding_model })
     }).catch(() => {
       if (!controller.signal.aborted) setError('Could not load AI settings.')
     })
@@ -68,7 +68,7 @@ export function AiPanel({ project, saveModels }: {
     ? <p role="alert">{error} <button className="btn-outline" onClick={() => { setError(''); setReload(reload + 1) }}>Retry</button></p>
     : <p role="status">Loading AI settings…</p>
 
-  const reindex = settings.embedding_model !== draft.embedding_model
+  const reindex = settings.embedding_model !== draft.embedding_model || settings.auto_index !== draft.auto_index
   const changed = reindex || settings.chat_model !== draft.chat_model
   async function refreshKeys() {
     const { data } = await projectApi.getAi(id)
@@ -90,10 +90,22 @@ export function AiPanel({ project, saveModels }: {
           <ModelPicker title="Embedding model for search" choices={settings.embedding_models} value={draft.embedding_model}
             change={embedding_model => setDraft({ ...draft, embedding_model })} />
         </div>
-        {reindex && <p className="text-amber-300">Changing embedding models reindexes documentation from the latest snapshot, if available.</p>}
+        <label className="flex gap-3 rounded-lg border border-border p-4">
+          <input type="checkbox" className="mt-1 self-start accent-violet-500" checked={draft.auto_index}
+            onChange={e => setDraft({ ...draft, auto_index: e.target.checked })} />
+          <span>
+            <strong className="block mb-1">Automatically index snapshot documentation</strong>
+            <span className="text-neutral-300">
+              Allow Triage to send supported documents, manifests and search queries to the selected
+              embedding provider for retained snapshots and future uploads. Charges may apply.
+              Turning this off stops new indexing and retrieval. Existing vectors stay until their snapshots expire.
+            </span>
+          </span>
+        </label>
+        {reindex && draft.auto_index && <p className="text-amber-300">Saving queues retained snapshots for indexing.</p>}
         <button className="btn-primary disabled:opacity-50" disabled={!changed} onClick={() => run(async () => {
           setSettings(await saveModels(id, draft, reindex))
-        }, 'Models saved.')}>{reindex ? 'Save and reindex' : 'Save models'}</button>
+        }, 'Settings saved.')}>Save settings</button>
         <h3 className="font-semibold pt-3">Provider keys for this project</h3>
         {!settings.encryption_ready && <p className="text-amber-300">An administrator must configure key encryption before you can save keys.</p>}
         {Object.entries(settings.keys).map(([provider, key]) => {
