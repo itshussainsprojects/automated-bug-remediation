@@ -2,7 +2,7 @@
 
 This log summarizes user-visible changes. See [commit history](https://github.com/nayanchellani/automated-bug-remediation/commits/main/) for individual changes.
 
-## Unreleased
+## [0.1.0](https://github.com/nayanchellani/automated-bug-remediation/releases/tag/v0.1.0)
 
 ### Added
 
@@ -15,7 +15,10 @@ This log summarizes user-visible changes. See [commit history](https://github.co
 ### Changed
 
 - Replace manual document indexing with opt-in background indexing on upload. Reuse unchanged embeddings and keep search and incident context specific to each snapshot. Existing installations need migration `014_snapshot_index` and project-level opt-in.
-
 - Separate project key permissions and strengthen checks on incoming requests, source uploads and proposed repairs.
+
+### Security
+
+- Switch snapshot uploads to a ZIP writer that avoids the vulnerable glob matching dependency. Update affected dependencies in the dashboard and Express demo.
 
 See [known issues](progress.md#open-issues) for current limitations.

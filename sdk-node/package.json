@@ -9,17 +9,16 @@
   },
   "scripts": {
     "build": "tsc && esbuild src/browser.ts --bundle --format=iife --global-name=Triage --target=es2018 --minify --outfile=dist/triage-browser.global.js",
-    "test": "node test.js && node test-browser.js"
+    "test": "node test.js && node test-browser.js && node --test test-cli.js"
   },
   "devDependencies": {
-    "@types/archiver": "^8.0.0",
     "@types/node": "^26.6.5",
     "esbuild": "^0.28.2",
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "archiver": "^8.0.0",
-    "ignore": "^7.0.12"
+    "ignore": "^7.0.12",
+    "yazl": "^3.3.1"
   },
   "exports": {
     ".": {

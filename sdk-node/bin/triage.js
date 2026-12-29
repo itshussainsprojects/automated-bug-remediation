@@ -2,23 +2,11 @@
 
 const fs = require('fs')
 const path = require('path')
-const archiver = require('archiver')
+const { ZipFile } = require('yazl')
+const { buffer } = require('node:stream/consumers')
 const ignore = require('ignore')
 
 const MAX_ARCHIVE_SIZE = 20 * 1024 * 1024 // 20 MB
-
-function createZipArchive() {
-  if (typeof archiver === 'function') {
-    return archiver('zip', { zlib: { level: 9 } })
-  }
-  if (archiver && archiver.ZipArchive) {
-    return new archiver.ZipArchive({ zlib: { level: 9 } })
-  }
-  if (archiver && archiver.default) {
-    return archiver.default('zip', { zlib: { level: 9 } })
-  }
-  throw new Error('Unable to initialize archiver instance')
-}
 
 // Hard excludes that can NEVER be overridden
 const HARD_EXCLUDES = [
@@ -122,22 +110,14 @@ async function run() {
   }
 
   // 4. Create in-memory zip archive
-  const archive = createZipArchive()
-  const chunks = []
-
-  archive.on('data', (chunk) => chunks.push(chunk))
-
-  const archivePromise = new Promise((resolve, reject) => {
-    archive.on('end', () => resolve(Buffer.concat(chunks)))
-    archive.on('error', (err) => reject(err))
-  })
-
-  for (const f of files) {
-    archive.file(f.fullPath, { name: f.relPath })
+  const archive = new ZipFile()
+  archive.on('error', err => archive.outputStream.destroy(err))
+  for (const { fullPath, relPath } of files) {
+    archive.addFile(fullPath, relPath, { compressionLevel: 9 })
   }
-  archive.finalize()
+  archive.end()
 
-  const zipBuffer = await archivePromise
+  const zipBuffer = await buffer(archive.outputStream)
   const sizeMb = (zipBuffer.length / (1024 * 1024)).toFixed(2)
 
   if (zipBuffer.length > MAX_ARCHIVE_SIZE) {
